@@ -1,0 +1,105 @@
+import os
+import sys
+import tempfile
+from types import SimpleNamespace
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+os.environ.setdefault("DATA_DIR", tempfile.mkdtemp())
+
+from curator import quality  # noqa: E402
+from curator.books import build, identify  # noqa: E402
+from curator.music import dedupe  # noqa: E402
+
+
+def item(path, fmt="MP3", bitrate=320000, bitdepth=0, samplerate=44100, length=200.0, **kw):
+    d = dict(path=os.fsencode(path), format=fmt, bitrate=bitrate, bitdepth=bitdepth, samplerate=samplerate,
+             length=length, title="Song", artist="A", albumartist="A", album="Al", disc=1, track=5,
+             mb_albumid="", mb_trackid="", mb_releasetrackid="", id=len(path))
+    d.update(kw)
+    return SimpleNamespace(**d)
+
+
+def test_lossless_beats_lossy_and_hires_beats_cd():
+    qs = [quality.from_item(item("a.mp3")),
+          quality.from_item(item("b.flac", "FLAC", 900000, 16, 44100)),
+          quality.from_item(item("c.flac", "FLAC", 2500000, 24, 96000))]
+    assert quality.rank(qs)[0] == 2
+    assert quality.rank(qs[:2])[0] == 1
+
+
+def test_truncated_copy_loses_even_if_better_format():
+    qs = [quality.from_item(item("a.mp3", length=200)), quality.from_item(item("b.flac", "FLAC", 900000, 16, length=120))]
+    assert quality.rank(qs)[0] == 0
+
+
+def test_clean_name_wins_tie():
+    qs = [quality.from_item(item("x/05 Song (1).mp3")), quality.from_item(item("x/05 Song.mp3"))]
+    assert quality.rank(qs)[0] == 1
+    assert quality.clean_name("x/05 Song (2).mp3") == os.path.join("x", "05 Song.mp3")
+    assert quality.clean_name("x/05 Song.1.flac") == os.path.join("x", "05 Song.flac")
+
+
+def test_groups_same_track_mixed_tagging():
+    tagged = item("al/08 S.flac", "FLAC", 900000, 16, mb_albumid="rel", mb_trackid="rec", mb_releasetrackid="rt")
+    copy = item("al/08 S (1).flac", "FLAC", 900000, 16, mb_albumid="rel", mb_trackid="rec", mb_releasetrackid="rt")
+    untagged_mp3 = item("al/08 S.mp3")
+    other_track = item("al/09 T.mp3", title="Other", track=9)
+    groups = dedupe.find_groups([tagged, copy, untagged_mp3, other_track])
+    assert len(groups) == 1
+    assert groups[0][0] is tagged and len(groups[0]) == 3
+
+
+def test_different_releases_are_not_duplicates():
+    a = item("a/01 S.mp3", mb_albumid="rel1", mb_trackid="rec")
+    b = item("b/01 S.mp3", mb_albumid="rel2", mb_trackid="rec")  # same recording, other album
+    assert dedupe.find_groups([a, b]) == []
+
+
+def test_different_lengths_not_grouped_without_ids():
+    a = item("a/01 S.mp3", length=200)
+    b = item("a/01 S (1).mp3", length=260)  # e.g. extended mix with the same tags
+    assert dedupe.find_groups([a, b]) == []
+
+
+def test_unicode_dashes_normalise():
+    assert dedupe.norm("Voulez‐Vous") == dedupe.norm("Voulez-vous")
+    assert dedupe.norm("#1’s") == dedupe.norm("#1's")
+
+
+def test_title_similarity_rejects_contained_one_word():
+    assert identify.title_sim("METAtropolis", "Utere Nihil Non Extra Quiritationem Suis") < 0.5
+    assert identify.title_sim("Dune", "Dune") == 1.0
+    assert identify.clean_title("Harry Potter and the Goblet of Fire (Narrated by Stephen Fry)", "", "x") == \
+        "Harry Potter and the Goblet of Fire"
+    assert identify.clean_title("Dark Tower II", "The Drawing of the Three", "The Drawing of the Three") == \
+        "The Drawing of the Three"
+
+
+def test_author_mismatch_blocks_auto():
+    cands = [{"title": "Rage", "authors": [{"name": "Steven F. Freeman"}], "score": 0.83, "title_sim": 1.0,
+              "author_sim": 0.6, "length_ratio": 0.88}]
+    best, why = identify.decide(cands, 0.8, "Stephen King")
+    assert best is None and "Author" in why
+
+
+def test_flip_name():
+    assert identify.flip_name("Herbert, Frank") == "Frank Herbert"
+    assert identify.flip_name("Jean M. Auel") == "Jean M. Auel"
+
+
+def test_chapters_prefer_audible_over_numbered():
+    fi = SimpleNamespace(duration=3600.0, chapters=[(0, "001"), (1800, "002")], tags={})
+    aud = {"runtime": 3610.0, "chapters": [{"start": 0, "title": "Opening Credits"}, {"start": 60, "title": "Chapter 1"}]}
+    ch = build.choose_chapters([fi], aud)
+    assert [t for _, t in ch] == ["Opening Credits", "Chapter 1"]
+    named = SimpleNamespace(duration=3600.0, chapters=[(0, "Prologue"), (1800, "The Storm")], tags={})
+    assert [t for _, t in build.choose_chapters([named], aud)] == ["Prologue", "The Storm"]
+
+
+def test_encode_plan():
+    mp3 = SimpleNamespace(duration=100.0, bitrate=64000, channels=1, codec="mp3", sample_rate=22050)
+    plan = build.encode_plan([mp3, mp3])
+    assert plan == {"copy": False, "kbps": 64, "mono": True, "src_kbps": 64}
+    aac = SimpleNamespace(duration=100.0, bitrate=125000, channels=2, codec="aac", sample_rate=44100)
+    assert build.encode_plan([aac])["copy"] is True

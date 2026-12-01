@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block body %}
+<p class="small"><a href="/jobs">← Jobs</a></p>
+<h1>{{ j.title }}</h1>
+<p>Status: <strong class="{{ 'bad' if j.status == 'failed' else '' }}">{{ j.status }}</strong>
+  · queued {{ fmt_time(j.created) }}{% if j.started %} · started {{ fmt_time(j.started) }}{% endif %}{% if j.finished %} · finished {{ fmt_time(j.finished) }}{% endif %}</p>
+{% if j.message %}<p>{{ j.message }}</p>{% endif %}
+<h2>Result</h2>
+<pre>{{ result|tojson(indent=2) }}</pre>
+<h2>Parameters</h2>
+<pre>{{ params|tojson(indent=2) }}</pre>
+{% endblock %}

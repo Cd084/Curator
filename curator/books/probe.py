@@ -1,0 +1,159 @@
+"""Find books in a folder tree and read what the files say about themselves."""
+
+from __future__ import annotations
+
+import os
+import re
+from dataclasses import dataclass, field
+
+import mutagen
+
+AUDIO = {".mp3", ".m4b", ".m4a", ".mp4", ".aac", ".flac", ".ogg", ".opus", ".wma", ".wav"}
+DISC_DIR = re.compile(r"^(cd|disc|disk|part|teil|volume|vol)[\s._-]*\d+\b.*$", re.I)
+
+
+def natural_key(s: str):
+    return [int(t) if t.isdigit() else t.casefold() for t in re.split(r"(\d+)", s)]
+
+
+def _audio_files(d: str) -> list[str]:
+    try:
+        return sorted((os.path.join(d, f) for f in os.listdir(d)
+                       if os.path.splitext(f)[1].lower() in AUDIO and not f.startswith(".")), key=natural_key)
+    except OSError:
+        return []
+
+
+def _subdirs(d: str) -> list[str]:
+    try:
+        return sorted((os.path.join(d, f) for f in os.listdir(d)
+                       if os.path.isdir(os.path.join(d, f)) and not f.startswith(".")), key=natural_key)
+    except OSError:
+        return []
+
+
+def find_books(root: str) -> list[dict]:
+    """Book units under root: {"path": folder-or-file, "files": [...]}.
+
+    A folder with audio files is a book (CD1/CD2-style subfolders are folded
+    into it). Loose audio files directly in root are one book each when they
+    are .m4b/.m4a, otherwise they are grouped by their album tag."""
+    out: list[dict] = []
+
+    def visit(d: str, top: bool):
+        files = _audio_files(d)
+        subs = _subdirs(d)
+        disc_subs = [s for s in subs if DISC_DIR.match(os.path.basename(s)) and _audio_files(s)]
+        if top:
+            loose: dict[str, list[str]] = {}
+            for f in files:
+                if f.lower().endswith((".m4b", ".m4a")):
+                    out.append({"path": f, "files": [f]})
+                else:
+                    loose.setdefault(_tag(f, "album") or os.path.splitext(os.path.basename(f))[0], []).append(f)
+            for album, fs in loose.items():
+                out.append({"path": fs[0], "files": fs, "loose_album": album})
+            for s in subs:
+                visit(s, False)
+            return
+        if files or disc_subs:
+            all_files = list(files)
+            for s in disc_subs:
+                all_files += _audio_files(s)
+            out.append({"path": d, "files": all_files})
+            for s in subs:
+                if s not in disc_subs:
+                    visit(s, False)
+            return
+        for s in subs:
+            visit(s, False)
+
+    visit(root, True)
+    return out
+
+
+def _tag(path: str, key: str) -> str:
+    try:
+        f = mutagen.File(path, easy=True)
+        v = f.get(key) if f and f.tags else None
+        return str(v[0]) if v else ""
+    except Exception:
+        return ""
+
+
+@dataclass
+class FileInfo:
+    path: str
+    duration: float = 0.0
+    bitrate: int = 0  # bits/s
+    codec: str = ""
+    channels: int = 2
+    sample_rate: int = 44100
+    tags: dict = field(default_factory=dict)
+    chapters: list = field(default_factory=list)  # [(start_s, title)]
+    has_cover: bool = False
+
+
+def file_info(path: str) -> FileInfo:
+    fi = FileInfo(path)
+    try:
+        f = mutagen.File(path)
+    except Exception:
+        f = None
+    if f is None:
+        return fi
+    info = f.info
+    fi.duration = float(getattr(info, "length", 0) or 0)
+    fi.bitrate = int(getattr(info, "bitrate", 0) or 0)
+    fi.channels = int(getattr(info, "channels", 2) or 2)
+    fi.sample_rate = int(getattr(info, "sample_rate", 44100) or 44100)
+    cname = type(f).__name__
+    if cname in ("MP4",):
+        fi.codec = getattr(info, "codec", "") or "mp4a"
+        fi.codec = "aac" if fi.codec.startswith("mp4a") else fi.codec
+        try:
+            chs = getattr(f, "chapters", None)
+            if chs:
+                fi.chapters = [(c.start, c.title) for c in chs]
+        except Exception:
+            pass
+        fi.has_cover = bool(f.tags and f.tags.get("covr"))
+    elif cname in ("MP3", "EasyMP3"):
+        fi.codec = "mp3"
+        fi.has_cover = bool(f.tags and any(k.startswith("APIC") for k in f.tags.keys()))
+    else:
+        fi.codec = cname.lower()
+    try:
+        e = mutagen.File(path, easy=True)
+        if e is not None and e.tags:
+            for k in ("album", "artist", "albumartist", "composer", "title", "genre", "date", "tracknumber",
+                      "discnumber", "comment", "asin"):
+                v = e.tags.get(k)
+                if v:
+                    fi.tags[k] = str(v[0])
+    except Exception:
+        pass
+    return fi
+
+
+def order_files(infos: list[FileInfo]) -> list[FileInfo]:
+    """Disc/track tag order when every file has a distinct one, else names."""
+    def num(s: str) -> int:
+        m = re.match(r"\d+", s or "")
+        return int(m.group()) if m else -1
+    keys = [(num(i.tags.get("discnumber", "1")), num(i.tags.get("tracknumber", ""))) for i in infos]
+    if all(k[1] >= 0 for k in keys) and len(set(keys)) == len(keys):
+        return [i for _, i in sorted(zip(keys, infos), key=lambda p: p[0])]
+    return sorted(infos, key=lambda i: natural_key(os.path.relpath(i.path, os.path.dirname(infos[0].path))))
+
+
+def cover_file(folder: str) -> str | None:
+    if not os.path.isdir(folder):
+        return None
+    for f in sorted(os.listdir(folder)):
+        if f.lower() in ("cover.jpg", "cover.jpeg", "cover.png", "folder.jpg", "folder.png"):
+            return os.path.join(folder, f)
+    for f in sorted(os.listdir(folder)):
+        if f.lower().endswith((".jpg", ".jpeg", ".png")):
+            return os.path.join(folder, f)
+    return None

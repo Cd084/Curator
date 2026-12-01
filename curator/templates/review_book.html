@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block body %}
+<p class="small"><a href="/review?kind=book">← Review</a>{% if next_id %} · <a href="/review/{{ next_id }}">Skip to next →</a>{% endif %}</p>
+<h1>{{ r.title }}</h1>
+<p class="muted">{{ r.reason }} · {{ d.hints.file_count }} file(s), {{ (d.hints.minutes // 60)|int }} h {{ d.hints.minutes % 60 }} min ·
+  {% if d.mode == 'legacy' %}<span class="chip">from old library</span>{% else %}<span class="chip">inbox</span>{% endif %}</p>
+<p class="path">{{ d.unit.path }}</p>
+{% if busy %}<p class="flash">Curator is working on this one. Reload in a moment.</p>{% endif %}
+
+<details><summary>What Curator read from the files{% if d.guess.source %} ({{ d.guess.source }}){% endif %}</summary>
+<div class="tablewrap"><table class="small">
+  <tr><td>Guess</td><td>{{ d.guess.title }} — by {{ d.guess.author or '?' }}{% if d.guess.series %} · {{ d.guess.series }} {{ d.guess.series_index }}{% endif %}{% if d.guess.narrator %} · read by {{ d.guess.narrator }}{% endif %}</td></tr>
+  <tr><td>Folders</td><td>{{ d.hints.folders|join(' / ') }}</td></tr>
+  <tr><td>Files</td><td>{{ d.hints.file_names|join(', ') }}</td></tr>
+  {% for k, v in d.hints.tags.items() %}<tr><td>{{ k }}</td><td>{{ v }}</td></tr>{% endfor %}
+</table></div>
+</details>
+
+<h2>Audible candidates</h2>
+{% if d.candidates %}
+<div class="cands">
+{% for c in d.candidates %}
+<div class="cand {{ 'best' if loop.first }}">
+  {% if c.cover %}<img src="{{ c.cover }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% endif %}
+  <div class="body">
+    <div class="row" style="justify-content:space-between">
+      <div><strong>{{ c.title }}</strong>{% if c.subtitle %} <span class="muted">{{ c.subtitle }}</span>{% endif %}
+        <div class="small">by {{ c.authors|map(attribute='name')|join(', ') }}{% if c.narrators %} · read by {{ c.narrators[:3]|join(', ') }}{% if c.narrators|length > 3 %} +{{ c.narrators|length - 3 }}{% endif %}{% endif %}</div>
+        <div class="small muted">{% if c.series %}{% for s in c.series %}{{ s.name }} {{ s.position }}{% if not loop.last %}; {% endif %}{% endfor %} · {% endif %}
+          {{ (c.runtime_min // 60)|int }} h {{ c.runtime_min % 60 }} min
+          {% if c.length_ratio is not none %}<span class="{{ 'ok' if c.length_ratio > 0.97 else 'warn' if c.length_ratio > 0.85 else 'bad' }}">(yours: {{ (d.hints.minutes // 60)|int }} h {{ d.hints.minutes % 60 }} min)</span>{% endif %}
+          · {{ c.release[:4] }} · {{ c.format }} · {{ c.asin }}</div>
+      </div>
+      <div class="score">{{ (c.score * 100)|round|int }}%</div>
+    </div>
+    {% if c.summary %}<details><summary>Summary</summary><p class="small">{{ c.summary[:1200] }}</p></details>{% endif %}
+    <form method="post" action="/review/{{ r.id }}/book" style="margin-top:8px">
+      <input type="hidden" name="action" value="choose"><input type="hidden" name="asin" value="{{ c.asin }}">
+      <button class="{{ 'primary' if loop.first }}" {{ 'disabled' if busy }}>This is it</button>
+    </form>
+  </div>
+</div>
+{% endfor %}
+</div>
+{% else %}<p class="muted">Audible found nothing for the guess above. Try searching with a corrected title or author.</p>{% endif %}
+
+<h2>Other options</h2>
+<div class="card">
+  <form method="post" action="/review/{{ r.id }}/book" class="row">
+    <input type="hidden" name="action" value="search">
+    <input type="text" name="title" value="{{ d.guess.title }}" placeholder="Title" style="flex:2;min-width:200px">
+    <input type="text" name="author" value="{{ d.guess.author }}" placeholder="Author" style="flex:1;min-width:160px">
+    <button {{ 'disabled' if busy }}>Search Audible</button>
+  </form>
+  <form method="post" action="/review/{{ r.id }}/book" class="row" style="margin-top:10px">
+    <input type="hidden" name="action" value="choose">
+    <input type="text" name="asin" placeholder="Audible ASIN (e.g. B002V1OF70)" style="flex:1;min-width:200px" required>
+    <button {{ 'disabled' if busy }}>Use this ASIN</button>
+  </form>
+  <div class="row" style="margin-top:10px">
+    <form method="post" action="/review/{{ r.id }}/book" class="inline"><input type="hidden" name="action" value="dismiss">
+      <button class="danger">Dismiss (leave files where they are)</button></form>
+  </div>
+</div>
+{% endblock %}

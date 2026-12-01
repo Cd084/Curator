@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>Jobs</h1>
+<div class="row" style="margin-bottom:12px">
+  <form method="post" action="/run/music_sync" class="inline"><button>Sync music library</button></form>
+  <form method="post" action="/run/music_artist_art" class="inline"><button>Fill missing artist photos &amp; bios</button></form>
+  <form method="post" action="/run/books_plex" class="inline"><button>Plex metadata for new audiobooks</button></form>
+  <form method="post" action="/run/purge" class="inline"><button>Purge expired quarantine</button></form>
+  <form method="post" action="/jobs/cancel-queued" class="inline" onsubmit="return confirm('Cancel every queued job?')"><button class="danger">Cancel all queued</button></form>
+</div>
+<div class="tablewrap"><table>
+  <tr><th>#</th><th>Job</th><th>Status</th><th class="hide-sm">Started</th><th class="hide-sm">Message</th><th></th></tr>
+  {% for j in rows %}
+  <tr><td class="muted small">{{ j.id }}</td><td><a href="/jobs/{{ j.id }}">{{ j.title }}</a></td>
+    <td class="{{ 'bad' if j.status == 'failed' else 'ok' if j.status == 'done' else '' }}">{{ j.status }}{% if j.status == 'running' %} {{ (j.progress * 100)|round|int }}%{% endif %}</td>
+    <td class="hide-sm small muted">{{ fmt_ago(j.started) }}</td>
+    <td class="hide-sm small">{{ j.message }}</td>
+    <td>{% if j.status in ('queued', 'running') %}<form class="inline" method="post" action="/jobs/{{ j.id }}/cancel"><button>Cancel</button></form>{% endif %}</td></tr>
+  {% endfor %}
+</table></div>
+{% endblock %}

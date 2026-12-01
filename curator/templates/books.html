@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>Audiobooks</h1>
+{% if legacy %}
+<div class="card">
+  <strong>Migrate the old library</strong>
+  <p class="small">Reads every book in <span class="path">{{ legacy }}</span>, identifies it on Audible and builds a clean
+    <em>Author/Book/Book.m4b</em> copy in the new library. The old files are not touched, so the old Plex library keeps working
+    until you remove it. {{ legacy_done }} book folder(s) done so far.</p>
+  <form method="post" action="/books/migrate" class="row">
+    <label class="small">Only the first <input type="number" name="limit" min="1" placeholder="all" style="width:90px"> books</label>
+    <button class="primary">Start migration</button>
+  </form>
+</div>
+{% endif %}
+<div class="row" style="margin:14px 0">
+  <form method="post" action="/books/plex" class="inline"><button>Update Plex metadata for new books</button></form>
+  <form method="post" action="/books/plex" class="inline"><input type="hidden" name="all" value="1"><button>Redo Plex metadata for all books</button></form>
+</div>
+{% if rows %}
+<div class="tablewrap"><table>
+  <tr><th>Author</th><th>Book</th><th class="hide-sm">Narrator</th><th class="hide-sm">Length</th><th class="hide-sm">Plex</th></tr>
+  {% for b in rows %}
+  <tr><td>{{ b.author }}</td><td>{{ b.title }}{% if b.series %} <span class="chip">{{ b.series }}</span>{% endif %}
+      <div class="path">{{ b.path }}</div></td>
+    <td class="hide-sm small">{{ b.narrator }}</td>
+    <td class="hide-sm small">{{ ((b.duration or 0) // 3600)|int }} h {{ (((b.duration or 0) % 3600) // 60)|int }} min · {{ ((b.bitrate or 0) // 1000)|int }} kb/s</td>
+    <td class="hide-sm small">{{ '✓' if b.plex_done else 'pending' }}</td></tr>
+  {% endfor %}
+</table></div>
+{% else %}<p class="muted">No audiobooks built yet.</p>{% endif %}
+{% endblock %}

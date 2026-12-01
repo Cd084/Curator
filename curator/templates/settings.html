@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>Settings</h1>
+{% if msg %}<p class="flash">{{ msg }}</p>{% endif %}
+
+<form method="post" class="card">
+  <div class="grid">
+    <label>Music: auto-import when MusicBrainz distance is at most<br>
+      <input type="text" name="music_auto_distance" value="{{ cfg.music_auto_distance }}"><br>
+      <span class="muted small">0.06 ≈ 94% similar. Lower = more goes to review.</span></label>
+    <label>Audiobooks: auto-build when match score is at least<br>
+      <input type="text" name="book_auto_score" value="{{ cfg.book_auto_score }}"><br>
+      <span class="muted small">0–1. Title, author and running time all count.</span></label>
+    <label>Keep quarantined files for (days)<br>
+      <input type="number" name="quarantine_days" value="{{ cfg.quarantine_days }}" min="1"></label>
+    <label>Nightly library sync at (HH:MM, empty = off)<br>
+      <input type="text" name="sync_at" value="{{ cfg.sync_at }}"></label>
+    <label>Ollama model for reading audiobook names<br>
+      <input type="text" name="ollama_model" value="{{ cfg.ollama_model }}"><br>
+      <span class="muted small">{{ cfg.ollama_url or 'OLLAMA_URL not set: simple rules are used instead' }}</span></label>
+  </div>
+  <p style="margin-bottom:0"><button class="primary">Save</button></p>
+</form>
+
+<h2>Plex</h2>
+<div class="card">
+  {% if plex_err %}<p class="bad">Can't reach Plex: {{ plex_err }}</p>{% endif %}
+  {% if not cfg.plex_url %}<p class="warn">PLEX_URL / PLEX_TOKEN aren't set, so Plex isn't refreshed after imports.</p>{% endif %}
+  {% for s in plex_libs %}
+  <div class="small"><strong>{{ s.title }}</strong> — {% for l in s.Location %}<span class="path">{{ l.path }}</span> {% endfor %}</div>
+  {% endfor %}
+  {% if cfg.plex_url and not books_lib %}
+  <form method="post" class="row" style="margin-top:12px">
+    <input type="hidden" name="action" value="create_books_library">
+    <input type="text" name="name" value="Audiobooks">
+    <button class="primary">Create Plex audiobook library</button>
+  </form>
+  <p class="muted small">Creates a Music-type library at <span class="path">{{ cfg.books_library }}</span> with "Prefer local metadata" and
+    "Store track progress" on, and music-only extras (lyrics, reviews, popular tracks, sonic analysis) off.</p>
+  {% elif books_lib %}<p class="ok small">Audiobooks go to the Plex library "{{ books_lib.title }}".</p>{% endif %}
+</div>
+
+<h2>Paths</h2>
+<div class="tablewrap"><table class="small">
+  <tr><td>Music library</td><td class="path">{{ cfg.music_library }}</td></tr>
+  <tr><td>Music inbox</td><td class="path">{{ cfg.music_inbox }}</td></tr>
+  <tr><td>Music quarantine</td><td class="path">{{ cfg.music_quarantine }}</td></tr>
+  <tr><td>Audiobook library</td><td class="path">{{ cfg.books_library }}</td></tr>
+  <tr><td>Audiobook inbox</td><td class="path">{{ cfg.books_inbox }}</td></tr>
+  <tr><td>Audiobook quarantine</td><td class="path">{{ cfg.books_quarantine }}</td></tr>
+  <tr><td>Old audiobook library</td><td class="path">{{ cfg.books_legacy or '—' }}</td></tr>
+  <tr><td>Audible region</td><td>{{ cfg.audible_region }}</td></tr>
+</table></div>
+<p class="muted small">Paths come from the container's environment. Curator {{ version }}.</p>
+{% endblock %}

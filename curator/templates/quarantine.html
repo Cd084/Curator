@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>Quarantine</h1>
+<p class="muted">Files Curator took out of the way. Each one is deleted for good {{ days }} days after it arrived here; until then you can put it back.</p>
+{% if rows %}
+<div class="tablewrap"><table>
+  <tr><th>File</th><th>Why</th><th class="hide-sm">When</th><th></th></tr>
+  {% for r, m in rows %}
+  <tr><td><span class="chip">{{ r.kind }}</span> <span class="path">{{ r.original_path }}</span>
+      {% if m.quality %}<div class="small muted">{{ m.quality }}{% if m.winner_quality %} — kept {{ m.winner_quality }}{% endif %}</div>{% endif %}
+      {% if r.winner_path %}<div class="small muted">kept: <span class="path">{{ r.winner_path }}</span></div>{% endif %}</td>
+    <td class="small">{{ r.reason }}</td>
+    <td class="hide-sm small muted">{{ fmt_ago(r.created) }}</td>
+    <td style="white-space:nowrap">
+      <form class="inline" method="post" action="/quarantine/{{ r.id }}/restore"><button>Restore</button></form>
+      <form class="inline" method="post" action="/quarantine/{{ r.id }}/purge" onsubmit="return confirm('Delete permanently?')"><button class="danger">Delete</button></form>
+    </td></tr>
+  {% endfor %}
+</table></div>
+<div class="row" style="margin-top:10px">
+  <span class="muted small">{{ '{:,}'.format(total) }} item(s)</span>
+  {% if page > 1 %}<a class="btn" href="?page={{ page - 1 }}">← Previous</a>{% endif %}
+  {% if total > page * 200 %}<a class="btn" href="?page={{ page + 1 }}">Next →</a>{% endif %}
+</div>
+{% else %}<p class="muted">Quarantine is empty.</p>{% endif %}
+{% endblock %}

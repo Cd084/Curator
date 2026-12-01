@@ -1,0 +1,238 @@
+"""Audiobook drops: identify -> (review) -> build .m4b -> Plex metadata.
+
+Two sources feed it:
+* the audiobook inbox: sources are quarantined once the book is built;
+* the legacy library (BOOKS_LEGACY): read only, so the old Plex library keeps
+  working until you delete it yourself.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import time
+
+from .. import db, fsutil, quarantine
+from ..config import cfg
+from . import audible, build, identify, probe
+
+
+def _base(mode: str) -> str:
+    return cfg.books_legacy if mode == "legacy" else cfg.books_inbox
+
+
+def _infos(unit: dict) -> list:
+    infos = [probe.file_info(f) for f in unit["files"] if os.path.exists(f)]
+    return probe.order_files([i for i in infos if i.duration > 0])
+
+
+def _review(unit: dict, mode: str, h: dict, guess: dict, cands: list, reason: str, drop: str) -> int:
+    data = {"unit": unit, "mode": mode, "hints": h, "guess": guess, "candidates": cands}
+    title = f"{guess.get('author') or '?'} - {guess.get('title') or os.path.basename(unit['path'])}"
+    now = time.time()
+    r = db.one("SELECT id FROM reviews WHERE kind='book' AND status='pending' AND drop_path=? AND title=?", drop, title)
+    for x in db.q("SELECT id, data FROM reviews WHERE kind='book' AND status='pending'"):
+        if db.jload(x["data"])["unit"]["path"] == unit["path"]:
+            r = x
+    if r:
+        db.run("UPDATE reviews SET title=?, reason=?, data=?, updated=? WHERE id=?",
+               title, reason, db.jdump(data), now, r["id"])
+        return r["id"]
+    return db.run("INSERT INTO reviews(kind,drop_path,title,reason,data,created,updated) VALUES('book',?,?,?,?,?,?)",
+                  drop, title, reason, db.jdump(data), now, now)
+
+
+def _meta_from(c: dict, guess_title: str = "") -> dict:
+    full = audible.book(c["asin"]) or c
+    for k, v in c.items():
+        full.setdefault(k, v)
+    authors = full.get("authors") or [{"name": "Unknown Author"}]
+    series = (full.get("series") or [{}])[0]
+    year = (full.get("release") or "")[:4]
+    return {
+        "asin": full["asin"], "title": identify.clean_title(full["title"], full.get("subtitle", ""), guess_title),
+        "subtitle": full.get("subtitle", ""),
+        "author": identify.flip_name(authors[0]["name"]), "author_asin": authors[0].get("asin"),
+        "authors": [a["name"] for a in authors], "narrator": ", ".join(_narrators(full.get("narrators") or [])),
+        "series": series.get("name", ""), "series_index": series.get("position", ""),
+        "year": year if year.isdigit() else "", "summary": full.get("summary", ""),
+        "publisher": full.get("publisher", ""), "cover": full.get("cover", ""),
+        "runtime_min": full.get("runtime_min") or 0,
+    }
+
+
+def _narrators(names: list[str]) -> list[str]:
+    """Drop role credits like 'John Scalzi - introduction' when there are
+    real narrators too."""
+    plain = [n for n in names if " - " not in n]
+    return plain or [n.split(" - ")[0] for n in names]
+
+
+def _existing(meta: dict) -> dict | None:
+    r = db.one("SELECT * FROM books WHERE asin=? ORDER BY id DESC", meta["asin"])
+    if r and os.path.exists(r["path"]):
+        return {"path": r["path"], "bitrate": r["bitrate"] or 0, "duration": r["duration"] or 0, "id": r["id"]}
+    _, final = build.target_paths(meta)
+    if os.path.exists(final):
+        fi = probe.file_info(final)
+        return {"path": final, "bitrate": fi.bitrate, "duration": fi.duration, "id": None}
+    return None
+
+
+def process(unit: dict, mode: str, drop: str, ctx=None, asin: str = "", review_id: int | None = None) -> dict:
+    infos = _infos(unit)
+    if not infos:
+        raise RuntimeError("no playable audio files")
+    minutes = sum(i.duration for i in infos) / 60
+    h = identify.hints(unit, infos, _base(mode))
+    if ctx:
+        ctx.progress(0.02, "Identifying", force=True)
+    if asin:
+        b = audible.book(asin)
+        if not b:
+            raise ValueError(f"Audible has no book {asin}")
+        chosen = b
+    else:
+        guess = identify.parse(h)
+        cands = identify.candidates(guess, minutes, h.get("asin", ""))
+        chosen, reason = identify.decide(cands, cfg.book_auto_score, guess.get("author", ""))
+        if chosen is None:
+            rid = _review(unit, mode, h, guess, cands, reason, drop)
+            return {"review": rid, "reason": reason}
+
+    meta = _meta_from(chosen, "" if asin else guess.get("title", ""))
+    ratio = (min(minutes, meta["runtime_min"]) / max(minutes, meta["runtime_min"])) if meta["runtime_min"] else 1
+    if ratio < 0.9:
+        # Probably a different edition/recording than Audible's: their
+        # narrator may be wrong, so use what the files say instead.
+        meta["narrator"] = infos[0].tags.get("composer", "") if infos else ""
+    plan = build.encode_plan(infos)
+    old = _existing(meta)
+    if old:
+        new_br = plan["src_kbps"] * 1000 if plan["copy"] else plan["kbps"] * 1000
+        complete = minutes * 60 >= old["duration"] * 0.97
+        better = complete and (new_br > old["bitrate"] * 1.1 or minutes * 60 > old["duration"] * 1.03)
+        if not better:
+            _done_source(unit, mode, f"duplicate of {old['path']} (kept: same or better quality)", old["path"])
+            _close_review(review_id)
+            db.event("books", f"Skipped duplicate: {meta['author']} - {meta['title']}")
+            return {"duplicate_of": old["path"]}
+
+    if ctx:
+        ctx.progress(0.05, f"Building {meta['title']}", force=True)
+    meta["cover_bytes"] = build.fetch_cover(meta["cover"])
+    if not meta["cover_bytes"]:
+        c = probe.cover_file(unit["path"] if os.path.isdir(unit["path"]) else os.path.dirname(unit["path"]))
+        if c:
+            meta["cover_bytes"] = open(c, "rb").read()
+    chapters = build.choose_chapters(infos, audible.chapters(meta["asin"]))
+
+    def prog(f):
+        if ctx:
+            ctx.progress(0.05 + 0.9 * f, f"Building {meta['title']} ({round(f * 100)}%)")
+
+    if old:  # the new copy is better: move the old one aside first
+        quarantine.hold("books", old["path"], "replaced by a better copy", winner=unit["path"])
+        if old["id"]:
+            db.run("DELETE FROM books WHERE id=?", old["id"])
+    final = build.build(infos, meta, chapters, prog)
+    out = probe.file_info(final)
+    db.run("INSERT INTO books(asin,title,author,author_asin,narrator,series,path,source_path,bitrate,duration,created) "
+           "VALUES(?,?,?,?,?,?,?,?,?,?,?)", meta["asin"], meta["title"], meta["author"], meta["author_asin"],
+           meta["narrator"], meta["series"], final, unit["path"], out.bitrate, out.duration, time.time())
+    _done_source(unit, mode, "source of a built audiobook", final)
+    _close_review(review_id)
+    db.event("books", f"Added {meta['author']} - {meta['title']}" + (" (replaced a worse copy)" if old else ""))
+    return {"path": final, "chapters": len(chapters), "copy": plan["copy"], "kbps": plan["kbps"]}
+
+
+def _close_review(review_id: int | None) -> None:
+    if review_id:
+        db.run("UPDATE reviews SET status='resolved', updated=? WHERE id=?", time.time(), review_id)
+
+
+def _done_source(unit: dict, mode: str, reason: str, winner: str) -> None:
+    if mode == "legacy":
+        db.run("INSERT INTO drops(path,kind,sig,status,note,updated) VALUES(?,?,?,?,?,?) "
+               "ON CONFLICT(path) DO UPDATE SET status=excluded.status, note=excluded.note, updated=excluded.updated",
+               unit["path"], "legacy", "", "done", reason, time.time())
+        return
+    if os.path.isdir(unit["path"]):
+        quarantine.hold("books", unit["path"], reason, winner=winner)
+    else:
+        for f in unit["files"]:
+            if os.path.exists(f):
+                quarantine.hold("books", f, reason, winner=winner)
+
+
+def finish_drop(drop: str) -> None:
+    pending = db.one("SELECT COUNT(*) n FROM reviews WHERE kind='book' AND status='pending' AND drop_path=?", drop)["n"]
+    left = 0
+    if os.path.isdir(drop):
+        for _, _, files in os.walk(drop):
+            left += sum(1 for f in files if os.path.splitext(f)[1].lower() in probe.AUDIO)
+    elif os.path.exists(drop):
+        left = 1
+    if pending:
+        status, note = "review", f"{pending} book(s) waiting for review"
+    elif left:
+        status, note = "stuck", f"{left} file(s) left over"
+    else:
+        status, note = "done", ""
+        if os.path.exists(drop):
+            if _only_empty_dirs(drop):
+                shutil.rmtree(drop, ignore_errors=True)
+            else:
+                quarantine.hold("books", drop, "import leftovers (non-audio files)")
+    db.run("UPDATE drops SET status=?, note=?, sig=?, updated=? WHERE path=?", status, note,
+           fsutil.current_sig(drop), time.time(), drop)
+
+
+def plex_pending(plex, ctx=None) -> dict:
+    """Refresh Plex for newly built books, then set author photo + bio and
+    the book summary."""
+    from .. import artistinfo
+    rows = db.q("SELECT * FROM books WHERE plex_done=0")
+    if not rows or not plex.enabled:
+        return {"pending": len(rows)}
+    sec = plex.section_for(cfg.books_library)
+    if not sec:
+        return {"pending": len(rows), "note": "no Plex library points at BOOKS_LIBRARY yet"}
+    for r in rows:
+        plex.refresh(sec["key"], os.path.dirname(r["path"]))
+    plex.wait_scan(sec["key"], timeout=900)
+    authors_done: set[str] = set()
+    ok = 0
+    for n, r in enumerate(rows):
+        if ctx:
+            ctx.progress(n / len(rows), f"Plex metadata: {r['author']} - {r['title']}")
+        album = plex.album_by_folder(sec["key"], os.path.dirname(r["path"]), r["title"])
+        if not album:
+            continue
+        bk = audible.book(r["asin"]) if r["asin"] else None
+        if bk and bk.get("summary"):
+            plex.edit(album["ratingKey"], 9, sec["key"], summary=bk["summary"])
+        if r["author"] not in authors_done:
+            arts = [a for a in plex.find(sec["key"], 8, r["author"]) if a.get("title") == r["author"]]
+            if arts:
+                info = {}
+                if r["author_asin"]:
+                    au = audible.author(r["author_asin"]) or {}
+                    info = {"image": au.get("image"), "bio": au.get("bio")}
+                if not info.get("image") or not info.get("bio"):
+                    ol = artistinfo.openlibrary_author(r["author"])
+                    info = {"image": info.get("image") or ol.get("image"), "bio": info.get("bio") or ol.get("bio")}
+                artistinfo.apply_to_plex(plex, sec["key"], arts[0], info, force=True)
+                authors_done.add(r["author"])
+        db.run("UPDATE books SET plex_done=1 WHERE id=?", r["id"])
+        ok += 1
+    return {"pending": len(rows), "updated": ok}
+
+
+def _only_empty_dirs(path: str) -> bool:
+    if not os.path.isdir(path):
+        return False
+    for _, _, files in os.walk(path):
+        if files:
+            return False
+    return True

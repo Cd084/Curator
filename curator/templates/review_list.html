@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>Review</h1>
+<div class="row" style="margin-bottom:12px">
+  <a class="btn {{ 'primary' if not kind }}" href="/review">All</a>
+  <a class="btn {{ 'primary' if kind == 'music' }}" href="/review?kind=music">Music ({{ review_counts.get('music', 0) }})</a>
+  <a class="btn {{ 'primary' if kind == 'book' }}" href="/review?kind=book">Audiobooks ({{ review_counts.get('book', 0) }})</a>
+</div>
+{% if rows %}
+<div class="tablewrap"><table>
+  <tr><th>What</th><th>Why it needs you</th><th class="hide-sm">Waiting</th></tr>
+  {% for r in rows %}
+  <tr><td><span class="chip">{{ r.kind }}</span> <a href="/review/{{ r.id }}">{{ r.title }}</a>
+      {% if r.id in working %}<span class="chip">working…</span>{% endif %}</td>
+    <td class="small">{{ r.reason }}</td><td class="hide-sm muted small">{{ fmt_ago(r.created) }}</td></tr>
+  {% endfor %}
+</table></div>
+{% else %}<p class="muted">Nothing to review. Confident matches are handled automatically.</p>{% endif %}
+{% endblock %}

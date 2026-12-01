@@ -1,0 +1,375 @@
+"""Web UI (Flask)."""
+
+from __future__ import annotations
+
+import hmac
+import json
+import os
+import secrets
+import shutil
+import time
+
+from flask import Flask, abort, jsonify, redirect, render_template, request, session, url_for
+
+from . import __version__, db, jobs, quarantine
+from .config import cfg
+from .plex import Plex
+
+app = Flask(__name__)
+app.jinja_env.filters["fromjson"] = json.loads
+
+
+def _secret_key() -> str:
+    k = db.get("secret_key")
+    if not k:
+        k = secrets.token_hex(32)
+        db.put("secret_key", k)
+    return k
+
+
+@app.before_request
+def _auth():
+    if not app.secret_key:
+        app.secret_key = _secret_key()
+        app.config.update(SESSION_COOKIE_SAMESITE="Lax", SESSION_COOKIE_HTTPONLY=True)
+    if request.endpoint in ("login", "healthz", "static"):
+        return None
+    if cfg.admin_password and not session.get("ok"):
+        if request.path.startswith("/api/"):
+            abort(401)
+        return redirect(url_for("login", next=request.path))
+    return None
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    err = ""
+    if request.method == "POST":
+        if hmac.compare_digest(request.form.get("password", ""), cfg.admin_password):
+            session["ok"] = True
+            session.permanent = True
+            nxt = request.args.get("next", "/")
+            return redirect(nxt if nxt.startswith("/") and not nxt.startswith("//") else "/")
+        err = "Wrong password"
+        time.sleep(1)
+    return render_template("login.html", err=err)
+
+
+@app.route("/logout")
+def logout():
+    session.clear()
+    return redirect(url_for("login"))
+
+
+@app.route("/healthz")
+def healthz():
+    return "ok"
+
+
+@app.context_processor
+def _globals():
+    counts = {r["kind"]: r["n"] for r in db.q("SELECT kind, COUNT(*) n FROM reviews WHERE status='pending' GROUP BY kind")}
+    return {"version": __version__, "review_counts": counts, "auth": bool(cfg.admin_password),
+            "fmt_time": _fmt_time, "fmt_ago": _fmt_ago}
+
+
+def _fmt_time(ts):
+    return time.strftime("%Y-%m-%d %H:%M", time.localtime(ts)) if ts else ""
+
+
+def _fmt_ago(ts):
+    if not ts:
+        return ""
+    s = time.time() - ts
+    for unit, n in (("d", 86400), ("h", 3600), ("m", 60)):
+        if s >= n:
+            return f"{int(s // n)}{unit} ago"
+    return "just now"
+
+
+def _disk(path: str) -> dict | None:
+    try:
+        u = shutil.disk_usage(path)
+        return {"free": u.free, "total": u.total, "pct": round(100 * u.used / u.total)}
+    except OSError:
+        return None
+
+
+# --- dashboard ------------------------------------------------------------------
+
+@app.route("/")
+def dashboard():
+    drops = db.q("SELECT * FROM drops WHERE kind IN ('music','book') AND status != 'done' ORDER BY updated DESC LIMIT 50")
+    active = db.q("SELECT * FROM jobs WHERE status IN ('running','queued') ORDER BY status='running' DESC, id LIMIT 30")
+    queued_total = db.one("SELECT COUNT(*) n FROM jobs WHERE status='queued'")["n"]
+    events = db.q("SELECT * FROM events ORDER BY id DESC LIMIT 40")
+    held = db.one("SELECT COUNT(*) n FROM quarantine WHERE status='held'")["n"]
+    dupes = db.one("SELECT COUNT(*) n FROM dupes WHERE status='open'")["n"]
+    books = db.one("SELECT COUNT(*) n FROM books")["n"]
+    disks = {"Music": _disk(cfg.music_library), "Audiobooks": _disk(cfg.books_library)}
+    paths = {"Music inbox": cfg.music_inbox, "Audiobook inbox": cfg.books_inbox}
+    return render_template("dashboard.html", drops=drops, active=active, queued_total=queued_total, events=events,
+                           held=held, dupes=dupes, books=books, disks=disks, paths=paths,
+                           scan=db.get("scan_summary"), synced=db.get("library_synced"))
+
+
+@app.route("/api/status")
+def api_status():
+    active = db.q("SELECT id, title, status, progress, message FROM jobs WHERE status IN ('running','queued') "
+                  "ORDER BY status='running' DESC, id LIMIT 30")
+    return jsonify(jobs=[dict(r) for r in active])
+
+
+@app.post("/drops/retry")
+def drop_retry():
+    db.run("UPDATE drops SET sig='' WHERE path=?", request.form["path"])
+    return redirect(url_for("dashboard"))
+
+
+# --- review -----------------------------------------------------------------------
+
+@app.route("/review")
+def review_list():
+    kind = request.args.get("kind", "")
+    rows = db.q("SELECT * FROM reviews WHERE status='pending'" + (" AND kind=?" if kind else "") + " ORDER BY id",
+                *([kind] if kind else []))
+    working = _review_jobs()
+    return render_template("review_list.html", rows=rows, kind=kind, working=working)
+
+
+def _review_jobs() -> set[int]:
+    out = set()
+    for r in db.q("SELECT params FROM jobs WHERE status IN ('queued','running') AND kind IN "
+                  "('music_review','book_one','book_research','music_lookup')"):
+        rid = db.jload(r["params"]).get("review_id")
+        if rid:
+            out.add(rid)
+    return out
+
+
+@app.route("/review/<int:rid>")
+def review(rid):
+    r = db.one("SELECT * FROM reviews WHERE id=?", rid)
+    if not r:
+        abort(404)
+    data = db.jload(r["data"])
+    nxt = db.one("SELECT id FROM reviews WHERE status='pending' AND kind=? AND id>? ORDER BY id LIMIT 1", r["kind"], rid)
+    tpl = "review_music.html" if r["kind"] == "music" else "review_book.html"
+    return render_template(tpl, r=r, d=data, busy=rid in _review_jobs(), next_id=nxt["id"] if nxt else None)
+
+
+def _mbid(s: str) -> str:
+    s = s.strip().rstrip("/")
+    return s.rsplit("/", 1)[-1] if "musicbrainz.org" in s else s
+
+
+@app.post("/review/<int:rid>/music")
+def review_music(rid):
+    r = db.one("SELECT * FROM reviews WHERE id=? AND kind='music' AND status='pending'", rid)
+    if not r:
+        abort(404)
+    action = request.form["action"]
+    if action == "lookup":
+        jobs.submit("music_lookup", f"Look up release for: {r['title']}",
+                    {"review_id": rid, "mbid": _mbid(request.form["mbid"])})
+        return redirect(url_for("review", rid=rid))
+    if action == "dismiss":
+        return _dismiss(rid)
+    mbid = _mbid(request.form.get("mbid", ""))
+    jobs.submit("music_review", f"Import reviewed: {r['title']}", {"review_id": rid, "action": action, "mbid": mbid})
+    return _next(r)
+
+
+@app.post("/review/<int:rid>/book")
+def review_book(rid):
+    r = db.one("SELECT * FROM reviews WHERE id=? AND kind='book' AND status='pending'", rid)
+    if not r:
+        abort(404)
+    data = db.jload(r["data"])
+    action = request.form["action"]
+    if action == "search":
+        jobs.submit("book_research", f"Search Audible: {request.form.get('title')}",
+                    {"review_id": rid, "title": request.form.get("title", ""), "author": request.form.get("author", "")})
+        return redirect(url_for("review", rid=rid))
+    if action == "dismiss":
+        return _dismiss(rid)
+    asin = request.form.get("asin", "").strip().upper()
+    if not asin:
+        abort(400)
+    jobs.submit("book_one", f"Build reviewed book: {r['title']}",
+                {"unit": data["unit"], "mode": data["mode"], "drop": r["drop_path"], "asin": asin, "review_id": rid})
+    return _next(r)
+
+
+def _dismiss(rid):
+    r = db.one("SELECT * FROM reviews WHERE id=?", rid)
+    db.run("UPDATE reviews SET status='dismissed', updated=? WHERE id=?", time.time(), rid)
+    db.run("UPDATE drops SET status='stuck', note='review dismissed; files left in the inbox' WHERE path=?",
+           r["drop_path"])
+    return _next(r)
+
+
+def _next(r):
+    nxt = db.one("SELECT id FROM reviews WHERE status='pending' AND kind=? AND id>? ORDER BY id LIMIT 1", r["kind"], r["id"])
+    return redirect(url_for("review", rid=nxt["id"]) if nxt else url_for("review_list"))
+
+
+# --- duplicates -------------------------------------------------------------------
+
+@app.route("/duplicates")
+def duplicates():
+    page = int(request.args.get("page", 1))
+    rows = db.q("SELECT * FROM dupes WHERE status='open' ORDER BY artist, album LIMIT 200 OFFSET ?", (page - 1) * 200)
+    total = db.one("SELECT COUNT(*) n FROM dupes WHERE status='open'")["n"]
+    splits = db.q("SELECT * FROM splits WHERE status='open' ORDER BY artist, album")
+    groups = [(r, db.jload(r["data"])) for r in rows]
+    return render_template("duplicates.html", groups=groups, total=total, page=page, splits=splits,
+                           scan=db.get("scan_summary"))
+
+
+@app.post("/duplicates/scan")
+def duplicates_scan():
+    jobs.submit("music_scan", "Scan music library for duplicates")
+    return redirect(url_for("duplicates"))
+
+
+@app.post("/duplicates/resolve")
+def duplicates_resolve():
+    ids = [int(i) for i in request.form.getlist("id")]
+    title = f"Quarantine {len(ids)} duplicate group(s)" if ids else "Quarantine all duplicates"
+    jobs.submit("music_resolve_dupes", title, {"ids": ids}, dedupe=False)
+    return redirect(url_for("duplicates"))
+
+
+@app.post("/splits/<int:sid>/consolidate")
+def split_consolidate(sid):
+    jobs.submit("music_consolidate", f"Merge split album #{sid}", {"split_id": sid})
+    return redirect(url_for("duplicates") + "#splits")
+
+
+# --- quarantine ---------------------------------------------------------------------
+
+@app.route("/quarantine")
+def quarantine_page():
+    page = int(request.args.get("page", 1))
+    rows = db.q("SELECT * FROM quarantine WHERE status='held' ORDER BY id DESC LIMIT 200 OFFSET ?", (page - 1) * 200)
+    total = db.one("SELECT COUNT(*) n FROM quarantine WHERE status='held'")["n"]
+    return render_template("quarantine.html", rows=[(r, db.jload(r["meta"], {})) for r in rows], total=total,
+                           page=page, days=cfg.quarantine_days)
+
+
+@app.post("/quarantine/<int:qid>/restore")
+def quarantine_restore(qid):
+    r = db.one("SELECT kind FROM quarantine WHERE id=?", qid)
+    try:
+        dst = quarantine.restore(qid)
+    except Exception as e:
+        db.event("quarantine", f"Restore failed: {e}", "error")
+        return redirect(url_for("quarantine_page"))
+    if r["kind"] == "music" and dst.startswith(os.path.abspath(cfg.music_library)):
+        jobs.submit("music_sync", "Sync library (restored file)")
+        Plex().refresh_folders([os.path.dirname(dst)]) if Plex().enabled else None
+    return redirect(url_for("quarantine_page"))
+
+
+@app.post("/quarantine/<int:qid>/purge")
+def quarantine_purge(qid):
+    quarantine.purge(qid)
+    return redirect(url_for("quarantine_page"))
+
+
+# --- books ----------------------------------------------------------------------------
+
+@app.route("/books")
+def books():
+    rows = db.q("SELECT * FROM books ORDER BY author, series, title")
+    legacy_done = db.one("SELECT COUNT(*) n FROM drops WHERE kind='legacy' AND status='done'")["n"]
+    return render_template("books.html", rows=rows, legacy=cfg.books_legacy, legacy_done=legacy_done)
+
+
+@app.post("/books/migrate")
+def books_migrate():
+    jobs.submit("books_migrate", "Queue legacy audiobooks for migration", {"limit": request.form.get("limit", "")},
+                dedupe=False)
+    return redirect(url_for("jobs_page"))
+
+
+@app.post("/books/plex")
+def books_plex():
+    db.run("UPDATE books SET plex_done=0") if request.form.get("all") else None
+    jobs.submit("books_plex", "Plex metadata for audiobooks")
+    return redirect(url_for("jobs_page"))
+
+
+# --- jobs / settings ------------------------------------------------------------------------
+
+@app.route("/jobs")
+def jobs_page():
+    rows = db.q("SELECT * FROM jobs ORDER BY id DESC LIMIT 300")
+    return render_template("jobs.html", rows=rows)
+
+
+@app.route("/jobs/<int:jid>")
+def job_detail(jid):
+    r = db.one("SELECT * FROM jobs WHERE id=?", jid)
+    if not r:
+        abort(404)
+    return render_template("job.html", j=r, params=db.jload(r["params"], {}), result=db.jload(r["result"], {}))
+
+
+@app.post("/jobs/<int:jid>/cancel")
+def job_cancel(jid):
+    jobs.cancel(jid)
+    return redirect(request.referrer or url_for("jobs_page"))
+
+
+@app.post("/jobs/cancel-queued")
+def jobs_cancel_queued():
+    db.run("UPDATE jobs SET status='cancelled', finished=? WHERE status='queued'", time.time())
+    return redirect(url_for("jobs_page"))
+
+
+@app.post("/run/<name>")
+def run_task(name):
+    titles = {"music_sync": "Sync music library", "music_artist_art": "Artist photos & bios",
+              "books_plex": "Plex metadata for audiobooks", "purge": "Purge expired quarantine"}
+    if name not in titles:
+        abort(404)
+    jobs.submit(name, titles[name])
+    return redirect(url_for("jobs_page"))
+
+
+@app.route("/settings", methods=["GET", "POST"])
+def settings():
+    msg = ""
+    if request.method == "POST":
+        if request.form.get("action") == "create_books_library":
+            try:
+                Plex().create_music_library(request.form.get("name") or "Audiobooks", cfg.books_library)
+                msg = "Created the Plex library."
+            except Exception as e:
+                msg = f"Plex said: {e}"
+        else:
+            vals = {k: request.form.get(k, "").strip() for k in cfg.EDITABLE}
+            try:
+                cfg.apply_overrides(vals)
+                db.put("settings", {k: getattr(cfg, k) for k in cfg.EDITABLE})
+                _apply_beets_threshold()
+                msg = "Saved."
+            except ValueError as e:
+                msg = f"Not saved: {e}"
+    plex_libs, plex_err = [], ""
+    try:
+        plex_libs = [s for s in Plex().sections() if s.get("type") == "artist"] if Plex().enabled else []
+    except Exception as e:
+        plex_err = str(e)
+    return render_template("settings.html", cfg=cfg, msg=msg, plex_libs=plex_libs, plex_err=plex_err,
+                           books_lib=Plex().section_for(cfg.books_library) if plex_libs else None)
+
+
+def _apply_beets_threshold():
+    try:
+        from beets import config
+        config["match"]["strong_rec_thresh"].set(cfg.music_auto_distance)
+    except Exception:
+        pass

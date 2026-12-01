@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>Duplicates</h1>
+<div class="card">
+  {% if scan %}
+  <p style="margin-top:0">Last scan {{ fmt_ago(scan.at) }}: <strong>{{ '{:,}'.format(scan.tracks) }}</strong> tracks,
+    <strong>{{ '{:,}'.format(scan.groups) }}</strong> duplicate groups (<strong>{{ '{:,}'.format(scan.extra) }}</strong> extra files),
+    {{ scan.splits }} albums split across folders, {{ '{:,}'.format(scan.untagged) }} tracks without MusicBrainz ids.</p>
+  {% else %}<p style="margin-top:0">The library hasn't been scanned yet. The first scan reads every file's tags, so it can take a while.</p>{% endif %}
+  <div class="row">
+    <form method="post" action="/duplicates/scan" class="inline"><button>{{ 'Scan again' if scan else 'Scan library' }}</button></form>
+    {% if total %}<form method="post" action="/duplicates/resolve" class="inline" onsubmit="return confirm('Move the lower-quality copy of all {{ total }} groups to quarantine?')">
+      <button class="primary">Quarantine all {{ total }} groups' extra copies</button></form>{% endif %}
+  </div>
+  <p class="muted small" style="margin-bottom:0">A duplicate is the same track of the same release (same recording on the same album). Other versions,
+    live recordings and compilation appearances are left alone. In each group the ✓ copy is kept: complete &gt; lossless &gt; bit depth &gt; sample rate &gt; bitrate &gt; tidy file name.
+    The others go to quarantine and can be restored.</p>
+</div>
+
+{% if groups %}
+<h2>{{ '{:,}'.format(total) }} groups{% if total > 200 %} (page {{ page }}){% endif %}</h2>
+<form method="post" action="/duplicates/resolve">
+<div class="tablewrap"><table>
+  <tr><th style="width:30px"></th><th>Track</th><th>Copies</th></tr>
+  {% for r, d in groups %}
+  <tr><td><input type="checkbox" name="id" value="{{ r.id }}" aria-label="select"></td>
+    <td><strong>{{ d.title }}</strong><div class="small muted">{{ d.artist }} – {{ d.album }}</div></td>
+    <td><table class="small" style="border:0">
+      {% for it in d['items'] %}<tr class="{{ 'winner' if loop.first }}"><td style="white-space:nowrap">{{ it.quality }}</td><td class="path">{{ it.path }}</td></tr>{% endfor %}
+    </table></td></tr>
+  {% endfor %}
+</table></div>
+<div class="row" style="margin-top:10px">
+  <button>Quarantine extra copies of selected</button>
+  {% if page > 1 %}<a class="btn" href="?page={{ page - 1 }}">← Previous</a>{% endif %}
+  {% if total > page * 200 %}<a class="btn" href="?page={{ page + 1 }}">Next →</a>{% endif %}
+</div>
+</form>
+{% endif %}
+
+{% if splits %}
+<h2 id="splits">Albums split across folders</h2>
+<p class="muted small">Same MusicBrainz release, files in more than one folder (for example "Voulez-Vous" and "Voulez‐vous" with a different dash).
+  "Merge" moves them into one folder named the Curator/Picard way. Plex sees moved files as new, so play counts on those tracks may reset.</p>
+<div class="tablewrap"><table>
+  <tr><th>Album</th><th>Folders</th><th></th></tr>
+  {% for s in splits %}
+  <tr><td>{{ s.artist }} – {{ s.album }}</td>
+    <td>{% for f in s.folders|fromjson %}<div class="path">{{ f }}</div>{% endfor %}</td>
+    <td><form method="post" action="/splits/{{ s.id }}/consolidate" class="inline"><button>Merge</button></form></td></tr>
+  {% endfor %}
+</table></div>
+{% endif %}
+{% endblock %}

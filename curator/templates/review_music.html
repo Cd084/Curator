@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block body %}
+<p class="small"><a href="/review?kind=music">← Review</a>{% if next_id %} · <a href="/review/{{ next_id }}">Skip to next →</a>{% endif %}</p>
+<h1>{{ r.title }}</h1>
+<p class="muted">{{ r.reason }} · {{ d.current.files }} file(s) in <span class="path">{{ r.drop_path }}</span></p>
+{% if busy %}<p class="flash">Curator is working on this one. Reload in a moment.</p>{% endif %}
+
+<details><summary>Files</summary>
+<ul class="small">{% for p in d.paths %}<li class="path">{{ p }}</li>{% endfor %}</ul>
+</details>
+
+<h2>MusicBrainz candidates</h2>
+{% if d.candidates %}
+<div class="cands">
+{% for c in d.candidates %}
+<div class="cand {{ 'best' if loop.first }}">
+  <div class="body">
+    <div class="row" style="justify-content:space-between">
+      <div><strong>{{ c.artist }} – {{ c.album }}</strong>
+        <div class="small muted">{{ c.year or '' }} {{ c.country or '' }} · {{ c.media or '' }}{% if c.mediums and c.mediums > 1 %} ×{{ c.mediums }}{% endif %} · {{ c.label or '' }} {{ c.catalognum or '' }}
+          {% if c.disambig %}· {{ c.disambig }}{% endif %} {% if c.albumtype %}<span class="chip">{{ c.albumtype }}</span>{% endif %}</div>
+        <div class="small">{{ c.tracks }} tracks on release
+          {% if c.missing %}· <span class="warn">{{ c.missing }} not in your files</span>{% endif %}
+          {% if c.unmatched %}· <span class="bad">{{ c.unmatched }} of your files don't fit</span>{% endif %}
+          · <a href="{{ c.url }}" target="_blank" rel="noopener">MusicBrainz</a></div>
+      </div>
+      <div class="score">{{ c.score }}%</div>
+    </div>
+    {% if c.mapping %}
+    <details><summary>Track list</summary>
+      <div class="tablewrap"><table class="small">
+        <tr><th>Your file</th><th>Becomes</th></tr>
+        {% for m in c.mapping %}<tr><td class="path">{{ m.file }}</td><td>{{ m.track }}. {{ m.title }}{% if m.artist != c.artist %} <span class="muted">({{ m.artist }})</span>{% endif %}</td></tr>{% endfor %}
+        {% for f in c.unmatched_files %}<tr><td class="path">{{ f }}</td><td class="bad">no matching track</td></tr>{% endfor %}
+      </table></div>
+    </details>
+    {% endif %}
+    <form method="post" action="/review/{{ r.id }}/music" style="margin-top:8px">
+      <input type="hidden" name="action" value="apply"><input type="hidden" name="mbid" value="{{ c.id }}">
+      <button class="{{ 'primary' if loop.first }}" {{ 'disabled' if busy }}>Use this release</button>
+    </form>
+  </div>
+</div>
+{% endfor %}
+</div>
+{% else %}<p class="muted">MusicBrainz found nothing for these files.</p>{% endif %}
+
+<h2>Other options</h2>
+<div class="card">
+  <form method="post" action="/review/{{ r.id }}/music" class="row">
+    <input type="hidden" name="action" value="lookup">
+    <input type="text" name="mbid" placeholder="MusicBrainz release URL or id" style="flex:1;min-width:240px" required>
+    <button {{ 'disabled' if busy }}>Look up</button>
+  </form>
+  <p class="muted small">Found the right release on musicbrainz.org? Paste it here and it'll appear above as a candidate.</p>
+  <div class="row">
+    <form method="post" action="/review/{{ r.id }}/music" class="inline"><input type="hidden" name="action" value="asis">
+      <button {{ 'disabled' if busy }}>Import with current tags</button></form>
+    <form method="post" action="/review/{{ r.id }}/music" class="inline"><input type="hidden" name="action" value="dismiss">
+      <button class="danger">Dismiss (leave in inbox)</button></form>
+  </div>
+  <p class="muted small">"Import with current tags" files them as <em>Album artist/Album/NN Title</em> using the tags they already have, without MusicBrainz.</p>
+</div>
+{% endblock %}

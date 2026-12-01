@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Curator</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<main style="max-width:360px;padding-top:12vh">
+  <h1>Curator</h1>
+  <form method="post" class="card">
+    <p class="muted small" style="margin-top:0">Sign in with the admin password.</p>
+    <input type="password" name="password" autofocus style="width:100%" aria-label="Password">
+    {% if err %}<p class="bad small">{{ err }}</p>{% endif %}
+    <p style="margin-bottom:0"><button class="primary" type="submit">Sign in</button></p>
+  </form>
+</main>
+</body>
+</html>

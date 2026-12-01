@@ -1,0 +1,51 @@
+# Curator: Portainer / docker compose example.
+#
+# The media folders are mounted at the SAME paths Plex uses, so Curator can
+# ask Plex to rescan exactly the folders it changed. This example mounts two
+# NFS exports from the Plex server; bind mounts work just as well if Curator
+# runs on the Plex machine itself.
+services:
+  curator:
+    image: ghcr.io/cd084/curator:latest
+    container_name: curator
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-UTC}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}          # protects the web UI
+      PLEX_URL: ${PLEX_URL}                      # http://<plex-ip>:32400 (http + LAN address)
+      PLEX_TOKEN: ${PLEX_TOKEN}
+      # Music
+      MUSIC_LIBRARY: /media/disk1/Music          # what Plex's music library points at
+      MUSIC_INBOX: /media/disk1/Curator/Inbox    # drop new music here
+      MUSIC_QUARANTINE: /media/disk1/Curator/Quarantine
+      # Audiobooks
+      BOOKS_LIBRARY: /media/disk2/Books          # the new Plex audiobook library
+      BOOKS_INBOX: /media/disk2/Curator/Inbox
+      BOOKS_QUARANTINE: /media/disk2/Curator/Quarantine
+      BOOKS_LEGACY: ${BOOKS_LEGACY:-}            # optional: an old audiobook folder to migrate from (read only)
+      AUDIBLE_REGION: ${AUDIBLE_REGION:-us}
+      # Optional local LLM for reading messy audiobook names
+      OLLAMA_URL: ${OLLAMA_URL:-}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3.5:9b}
+      FANART_API_KEY: ${FANART_API_KEY:-}        # optional, better artist photos
+    volumes:
+      - curator-data:/data
+      - disk1:/media/disk1
+      - disk2:/media/disk2
+    ports:
+      - "8585:8585"
+
+volumes:
+  curator-data:
+  disk1:
+    driver: local
+    driver_opts:
+      type: nfs
+      o: addr=${NFS_SERVER},nfsvers=4.2,rw,hard
+      device: ":/media/disk1"
+  disk2:
+    driver: local
+    driver_opts:
+      type: nfs
+      o: addr=${NFS_SERVER},nfsvers=4.2,rw,hard
+      device: ":/media/disk2"
