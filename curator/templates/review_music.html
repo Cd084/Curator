@@ -56,6 +56,16 @@
 </div>
 {% else %}<p class="muted">MusicBrainz found nothing for these files.</p>{% endif %}
 
+<h2>Not an album?</h2>
+<form method="post" action="/review/{{ r.id }}/music" class="card">
+  <input type="hidden" name="action" value="tracks">
+  <p style="margin-top:0">Singles, or a few tracks from different albums, won't match one release. Curator can
+    identify each file on its own (fingerprint first, then its artist and title) and file it under the album
+    that recording comes from: the album its tags name if MusicBrainz has it, otherwise the earliest studio album.</p>
+  {% if d.tracks_tried %}<p class="warn small">Already tried: these files couldn't be identified on their own.</p>{% endif %}
+  <p style="margin-bottom:0"><button class="primary" {{ 'disabled' if busy }}>Match tracks one by one</button></p>
+</form>
+
 <h2>Search MusicBrainz</h2>
 {% set q = d.search or {} %}
 <form method="post" action="/review/{{ r.id }}/music" class="card">

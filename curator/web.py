@@ -173,7 +173,7 @@ def _review_jobs() -> dict[int, dict]:
     """review id -> the job working on it (queued or running)."""
     out: dict[int, dict] = {}
     for r in db.q("SELECT * FROM jobs WHERE status IN ('queued','running') AND kind IN "
-                  "('music_review','book_one','book_research','music_lookup','music_search') ORDER BY id"):
+                  "('music_review','music_tracks','book_one','book_research','music_lookup','music_search') ORDER BY id"):
         rid = db.jload(r["params"]).get("review_id")
         if rid:
             out[rid] = dict(r)
@@ -232,6 +232,10 @@ def review_music(rid):
         jobs.submit("music_search", f"Search MusicBrainz: {request.form.get('artist', '')} - {request.form.get('album', '')}",
                     {"review_id": rid, "artist": request.form.get("artist", "").strip(),
                      "album": request.form.get("album", "").strip()}, dedupe=False, priority=jobs.PRIORITY_USER)
+        return redirect(url_for("review", rid=rid))
+    if action == "tracks":
+        jobs.submit("music_tracks", f"Match tracks one by one: {r['title']}", {"review_id": rid},
+                    priority=jobs.PRIORITY_USER)
         return redirect(url_for("review", rid=rid))
     if action == "dismiss":
         return _dismiss(rid)
@@ -417,7 +421,8 @@ def jobs_cancel_queued():
 @app.post("/run/<name>")
 def run_task(name):
     titles = {"music_sync": "Sync music library", "music_artist_art": "Artist photos & bios",
-              "books_plex": "Plex metadata for audiobooks", "purge": "Purge expired quarantine"}
+              "books_plex": "Plex metadata for audiobooks", "purge": "Purge expired quarantine",
+              "music_tracks_all": "Match all music reviews track by track"}
     if name not in titles:
         abort(404)
     jobs.submit(name, titles[name])

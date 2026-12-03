@@ -55,6 +55,7 @@ class Config:
 
     # Behaviour (also editable on the Settings page)
     music_auto_distance: float = field(default_factory=lambda: _float("MUSIC_AUTO_DISTANCE", "0.06"))
+    music_loose_max: int = field(default_factory=lambda: _int("MUSIC_LOOSE_MAX", "3"))
     book_auto_score: float = field(default_factory=lambda: _float("BOOK_AUTO_SCORE", "0.82"))
     quarantine_days: int = field(default_factory=lambda: _int("QUARANTINE_DAYS", "30"))
     settle_seconds: int = field(default_factory=lambda: _int("SETTLE_SECONDS", "120"))

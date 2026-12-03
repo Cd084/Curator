@@ -55,6 +55,40 @@ def h_music_review(ctx, p):
     return res
 
 
+@handler("music_tracks", "music")
+def h_music_tracks(ctx, p):
+    from .music import importer
+    res = importer.tracks_review(p["review_id"], ctx)
+    _plex_refresh(res["folders"])
+    _artists_after_import(res["folders"])
+    return res
+
+
+@handler("music_tracks_all", "music")
+def h_music_tracks_all(ctx, p):
+    """Try "match tracks one by one" on every pending music review."""
+    from .music import importer
+    rows = db.q("SELECT id, title, data FROM reviews WHERE kind='music' AND status='pending' ORDER BY id")
+    rows = [r for r in rows if not db.jload(r["data"]).get("tracks_tried")]
+    total = {"imported": 0, "left": 0, "reviews": len(rows)}
+    folders: set[str] = set()
+    for n, r in enumerate(rows):
+        ctx.step(f"Review {n + 1} of {len(rows)}: {r['title']}", n / max(1, len(rows)))
+        try:
+            res = importer.tracks_review(r["id"])
+        except jobs.Cancelled:
+            raise
+        except Exception as e:
+            log.warning("tracks for review %s: %s", r["id"], e)
+            continue
+        total["imported"] += res["imported"]
+        total["left"] += res["left"]
+        folders.update(res["folders"])
+    _plex_refresh(sorted(folders))
+    _artists_after_import(sorted(folders))
+    return total
+
+
 @handler("music_lookup", "music")
 def h_music_lookup(ctx, p):
     from .music import importer

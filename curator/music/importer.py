@@ -3,8 +3,9 @@
 Each top-level folder in the music inbox is a "drop". beets splits it into
 albums (by folder and tags) and looks each one up on MusicBrainz, using
 AcoustID fingerprints when fpcalc is available. Strong matches are tagged,
-renamed and moved into the library straight away; the rest wait in the
-review queue with their candidates.
+renamed and moved into the library straight away. Loose files that don't
+add up to a release are then matched one track at a time (tracks.py); what
+is still left waits in the review queue with its candidates.
 """
 
 from __future__ import annotations
@@ -65,6 +66,7 @@ class CuratorSession(ImportSession):
         self.target = target  # {"paths": [...], "action": "apply"|"asis", "mbid": "..."}
         self.queued_reviews = 0
         self.applied = 0
+        self.loose: list[dict] = []  # failed groups to try track by track before reviewing
 
     def should_resume(self, path) -> bool:
         return False
@@ -84,6 +86,8 @@ class CuratorSession(ImportSession):
                 if m.info.album_id == self.target["mbid"]:
                     self.applied += 1
                     return m
+            if self.target.get("soft"):
+                return Action.SKIP
             raise RuntimeError("MusicBrainz did not return the chosen release for these files")
 
         cands = list(task.candidates or [])
@@ -105,6 +109,10 @@ class CuratorSession(ImportSession):
             "candidates": [_candidate(m, i < 3) for i, m in enumerate(cands[:8])],
         }
         title = f"{src.artist or 'Unknown artist'} - {src.name or os.path.basename(self.drop)}"
+        from .tracks import group_is_loose
+        if group_is_loose(len(paths), data["candidates"][0]["score"] if data["candidates"] else None):
+            self.loose.append({"paths": paths, "title": title, "reason": reason, "data": data})
+            return Action.SKIP
         _upsert_review(self.drop, paths, title, reason, data)
         self.queued_reviews += 1
         return Action.SKIP
@@ -232,13 +240,79 @@ def import_drop(drop: str, ctx=None) -> dict:
         ctx.progress(0.05, "Matching against MusicBrainz", force=True)
     s = CuratorSession(lib, [drop], drop)
     s.run()
+    singles = _loose_pass(lib, drop, s, ctx)
     if ctx:
         ctx.step("Checking the library for duplicates of what was imported")
     folders = _post_import(lib)
     status = finish_drop(drop)
-    db.event("music", f"Imported {s.applied} album(s) from {os.path.basename(drop)}"
+    db.event("music", f"Imported {s.applied} album(s)"
+             + (f" and {singles} track(s) matched one by one" if singles else "")
+             + f" from {os.path.basename(drop)}"
              + (f", {s.queued_reviews} need review" if s.queued_reviews else ""))
-    return {"applied": s.applied, "review": s.queued_reviews, "status": status, "folders": folders}
+    return {"applied": s.applied, "tracks": singles, "review": s.queued_reviews, "status": status,
+            "folders": folders}
+
+
+def _loose_pass(lib, drop: str, s: CuratorSession, ctx=None) -> int:
+    """Match the groups that didn't fit a release one track at a time;
+    queue a review for whatever is still left."""
+    from . import tracks
+    paths = [p for g in s.loose for p in g["paths"]]
+    if not paths:
+        return 0
+    if ctx:
+        ctx.step(f"{len(paths)} file(s) didn't fit a whole album; matching them track by track")
+    res = tracks.import_tracks(lib, drop, paths, ctx, 0.5, 0.45)
+    left = set(res["left"])
+    for g in s.loose:
+        rest = [p for p in g["paths"] if p in left]
+        if not rest:
+            continue
+        g["data"]["paths"] = rest
+        g["data"]["current"]["files"] = len(rest)
+        g["data"]["tracks_tried"] = True
+        _upsert_review(drop, rest, g["title"], g["reason"] + "; no confident match track by track either",
+                       g["data"])
+        s.queued_reviews += 1
+    return len(res["imported"])
+
+
+def tracks_review(review_id: int, ctx=None) -> dict:
+    """"Match tracks one by one" on a review: import what can be identified,
+    keep the review for the rest."""
+    from . import tracks
+    r = db.one("SELECT * FROM reviews WHERE id=? AND kind='music'", review_id)
+    if not r or r["status"] != "pending":
+        raise ValueError("review not pending")
+    data = db.jload(r["data"])
+    paths = [p for p in data["paths"] if os.path.exists(p)]
+    if not paths:
+        db.run("UPDATE reviews SET status='dismissed', updated=? WHERE id=?", time.time(), review_id)
+        raise ValueError("the files are no longer in the inbox")
+    lib = beetsenv.setup()
+    _status(ctx)
+    beetsenv.set_import_mode(autotag=True, move=True, copy=False, write=True)
+    res = tracks.import_tracks(lib, r["drop_path"], paths, ctx, 0.05, 0.85)
+    now = time.time()
+    if not res["left"]:
+        db.run("UPDATE reviews SET status='resolved', updated=? WHERE id=?", now, review_id)
+    else:
+        data["paths"] = res["left"]
+        data["current"]["files"] = len(res["left"])
+        data["tracks_tried"] = True
+        reason = r["reason"]
+        if res["imported"]:
+            reason = (f"{len(res['imported'])} track(s) matched one by one; "
+                      f"these {len(res['left'])} weren't identified")
+        db.run("UPDATE reviews SET reason=?, data=?, updated=? WHERE id=?", reason, db.jdump(data), now, review_id)
+    if ctx:
+        ctx.step("Checking the library for duplicates of what was imported")
+    folders = _post_import(lib)
+    finish_drop(r["drop_path"])
+    if res["imported"]:
+        db.event("music", f"{r['title']}: {len(res['imported'])} track(s) matched one by one"
+                 + (f", {len(res['left'])} still need you" if res["left"] else ""))
+    return {"imported": len(res["imported"]), "left": len(res["left"]), "folders": folders}
 
 
 def apply_review(review_id: int, action: str, mbid: str = "", ctx=None) -> dict:

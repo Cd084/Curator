@@ -103,3 +103,29 @@ def test_encode_plan():
     assert plan == {"copy": False, "kbps": 64, "mono": True, "src_kbps": 64}
     aac = SimpleNamespace(duration=100.0, bitrate=125000, channels=2, codec="aac", sample_rate=44100)
     assert build.encode_plan([aac])["copy"] is True
+
+
+def _rel(title, date, primary="Album", secondary=(), status="Official", country="US"):
+    return {"id": title + date, "title": title, "date": date, "status": status, "country": country,
+            "release_group": {"primary_type": primary, "secondary_types": list(secondary)}}
+
+
+def test_track_release_choice():
+    from curator.music import tracks
+    rels = [_rel("Now 12", "1985-01-01", secondary=["Compilation"]),
+            _rel("Hunting High and Low", "1985-06-01"),
+            _rel("Take On Me", "1984-10-01", primary="Single"),
+            _rel("Live in Rio", "1983-01-01", secondary=["Live"]),
+            _rel("Hunting High and Low (Deluxe Edition)", "2010-07-01")]
+    pick = lambda hint: min(rels, key=lambda r: tracks._rank(r, hint))["title"]
+    assert pick("") == "Hunting High and Low"            # earliest studio album, not single/live/compilation
+    assert pick("Hunting High and Low (Deluxe Edition)") == "Hunting High and Low"  # same title once normalised
+    assert pick("Now 12") == "Hunting High and Low"      # a compilation in the tags doesn't pull it to VA
+    assert pick("Take On Me") == "Take On Me"            # the single the tags name
+
+
+def test_loose_groups():
+    from curator.music import tracks
+    assert tracks.group_is_loose(1, 90)
+    assert tracks.group_is_loose(12, None) and tracks.group_is_loose(12, 60)
+    assert not tracks.group_is_loose(12, 86)
