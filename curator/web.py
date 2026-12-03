@@ -203,7 +203,13 @@ def review(rid):
     nxt = db.one("SELECT id FROM reviews WHERE status='pending' AND kind=? AND id>? ORDER BY id LIMIT 1", r["kind"], rid)
     tpl = "review_music.html" if r["kind"] == "music" else "review_book.html"
     waiting = _waiting_on(_review_jobs().get(rid))
+    seeds = {}
+    if r["kind"] == "book":
+        from .books.pipeline import seed_from_candidate
+        seeds = {c["asin"]: seed_from_candidate(c, data.get("guess", {}).get("title", ""))
+                 for c in data.get("candidates", [])}
     return render_template(tpl, r=r, d=data, busy=bool(waiting), waiting=waiting, next_id=nxt["id"] if nxt else None,
+                           seeds=seeds,
                            running_ids=",".join(str(x["id"]) for x in db.q("SELECT id FROM jobs WHERE status='running'")))
 
 

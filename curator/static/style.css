@@ -63,6 +63,8 @@ label.block { margin: 8px 0; }
 @media (prefers-reduced-motion: reduce) { .spin { animation-duration: 3s; } }
 tr.stale [data-f="beat"], .stale [data-f="beat"] { color: var(--warn); }
 button.small { padding: 3px 9px; font-size: 13px; }
+.filled { animation: filled 2.5s ease-out; }
+@keyframes filled { from { background: color-mix(in srgb, var(--accent) 22%, var(--bg)); } to { background: var(--bg); } }
 .cands { display: grid; gap: 12px; }
 .cand { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; display: flex; gap: 14px; }
 .cand.best { border-color: var(--accent); }

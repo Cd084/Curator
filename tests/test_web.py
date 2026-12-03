@@ -100,3 +100,28 @@ def test_clicked_jobs_jump_the_queue():
     mine = jobs.submit("book_one", "from review", {"review_id": 1}, priority=jobs.PRIORITY_USER)
     assert jobs._claim("books")["id"] == mine
     assert jobs.HANDLERS["book_research"][0] == "quick"
+
+
+def test_starting_point_data_round_trips():
+    import html as h
+    import json
+    import re
+    c = client()
+    cand = {"asin": "B0036IPPB2", "title": "Dirk Gently's \"Holistic\" Detective Agency", "subtitle": "",
+            "authors": [{"name": "Adams, Douglas"}], "narrators": ["Douglas Adams", "X - introduction"],
+            "runtime_min": 181, "series": [{"name": "Dirk Gently (abridged)", "position": "1"}],
+            "release": "2010-05-06", "cover": "https://m.media-amazon.com/images/I/x._SL500_.jpg",
+            "summary": "It's <b>odd</b> & quirky", "publisher": "BBC", "format": "abridged", "score": 0.76,
+            "length_ratio": 0.45}
+    rid = db.run("INSERT INTO reviews(kind,drop_path,title,reason,data,created,updated) VALUES('book','/b/z','t','r',?,1,1)",
+                 db.jdump({"unit": {"path": "/b/z", "files": []}, "mode": "legacy",
+                           "hints": {"folders": [], "file_names": [], "file_count": 8, "tags": {}, "minutes": 399},
+                           "guess": {"title": "Dirk Gently's Holistic Detective Agency", "author": "Douglas Adams"},
+                           "candidates": [cand]}))
+    page = c.get(f"/review/{rid}").get_data(as_text=True)
+    raw = re.search(r'data-seed="([^"]*)"', page).group(1)
+    seed = json.loads(h.unescape(raw))
+    assert seed["title"] == cand["title"] and seed["author"] == "Douglas Adams"
+    assert seed["narrator"] == "Douglas Adams" and seed["series"] == "Dirk Gently (abridged)"
+    assert seed["year"] == "2010" and seed["asin"] == "B0036IPPB2" and seed["summary"] == cand["summary"]
+    assert 'id="manual-form"' in page

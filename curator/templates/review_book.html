@@ -48,6 +48,7 @@
     <form method="post" action="/review/{{ r.id }}/book" style="margin-top:8px">
       <input type="hidden" name="action" value="choose"><input type="hidden" name="asin" value="{{ c.asin }}">
       <button class="{{ 'primary' if loop.first }}" {{ 'disabled' if busy }}>This is it</button>
+      <button type="button" class="seed" data-seed="{{ seeds[c.asin]|tojson|forceescape }}" data-label="{{ c.title }}">Use as a starting point</button>
     </form>
   </div>
 </div>
@@ -82,8 +83,9 @@
 <h2 id="manual">Enter the details yourself</h2>
 {% set m = d.manual or {} %}
 {% set t = d.hints.tags %}
-<form method="post" action="/review/{{ r.id }}/book" class="card">
+<form method="post" action="/review/{{ r.id }}/book" class="card" id="manual-form">
   <input type="hidden" name="action" value="manual">
+  <p class="flash" id="seeded" hidden></p>
   {% if d.manual_error %}<p class="bad">{{ d.manual_error }}</p>{% endif %}
   <p class="muted small" style="margin-top:0">For books Audible doesn't have. Curator builds the .m4b with exactly this information.
     Only title and author are required.</p>
@@ -108,4 +110,25 @@
   <form method="post" action="/review/{{ r.id }}/book" class="inline"><input type="hidden" name="action" value="dismiss">
     <button class="danger">Dismiss (leave files where they are)</button></form>
 </div>
+{% endblock %}
+{% block scripts %}
+<script>
+// "Use as a starting point": copy a candidate into the manual form.
+document.querySelectorAll('button.seed').forEach(btn => btn.addEventListener('click', () => {
+  const seed = JSON.parse(btn.dataset.seed);
+  const form = document.getElementById('manual-form');
+  for (const [name, value] of Object.entries(seed)) {
+    const el = form.elements[name];
+    if (!el) continue;
+    el.value = value || '';
+    el.classList.remove('filled'); void el.offsetWidth; el.classList.add('filled');
+  }
+  const note = document.getElementById('seeded');
+  note.textContent = `Copied from "${btn.dataset.label}". Check each field against your copy ` +
+    `(series, year, narrator...), fix what's different, then click "Build with these details".`;
+  note.hidden = false;
+  document.getElementById('manual').scrollIntoView({behavior: 'smooth'});
+  form.elements['title'].focus({preventScroll: true});
+}));
+</script>
 {% endblock %}

@@ -61,6 +61,22 @@ def _meta_from(c: dict, guess_title: str = "") -> dict:
     }
 
 
+def seed_from_candidate(c: dict, guess_title: str = "") -> dict:
+    """An Audible candidate as values for the manual-entry form, so the user
+    can start from it and fix what doesn't fit their copy."""
+    authors = c.get("authors") or [{"name": ""}]
+    series = (c.get("series") or [{}])[0]
+    year = (c.get("release") or "")[:4]
+    return {
+        "title": identify.clean_title(c.get("title", ""), c.get("subtitle", ""), guess_title),
+        "author": identify.flip_name(authors[0].get("name", "")),
+        "narrator": ", ".join(_narrators(c.get("narrators") or [])),
+        "series": series.get("name", ""), "series_index": series.get("position", ""),
+        "year": year if year.isdigit() else "", "publisher": c.get("publisher", ""),
+        "summary": c.get("summary", ""), "cover_url": c.get("cover", ""), "asin": c.get("asin", ""),
+    }
+
+
 def _narrators(names: list[str]) -> list[str]:
     """Drop role credits like 'John Scalzi - introduction' when there are
     real narrators too."""
