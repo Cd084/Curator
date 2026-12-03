@@ -16,6 +16,9 @@
 </div>
 {% endif %}
 
+<details id="tags-box" data-src="/review/{{ r.id }}/tags"><summary>Show current tags</summary>
+<div id="tags-body" class="muted small">Reading the files…</div>
+</details>
 <details><summary>Files</summary>
 <ul class="small">{% for p in d.paths %}<li class="path">{{ p }}</li>{% endfor %}</ul>
 </details>
@@ -93,4 +96,24 @@
   </div>
   <p class="muted small">"Import with current tags" files them as <em>Album artist/Album/NN Title</em> using the tags they already have, without MusicBrainz.</p>
 </div>
+{% endblock %}
+{% block scripts %}
+<script>
+// "Show current tags": read the files only when asked.
+const box = document.getElementById('tags-box');
+box.addEventListener('toggle', async () => {
+  if (!box.open || box.dataset.loaded) return;
+  box.dataset.loaded = '1';
+  const body = document.getElementById('tags-body');
+  try {
+    const r = await fetch(box.dataset.src);
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    body.className = '';
+    body.innerHTML = await r.text();
+  } catch (e) {
+    body.textContent = 'Could not read the tags: ' + e.message;
+    delete box.dataset.loaded;
+  }
+});
+</script>
 {% endblock %}

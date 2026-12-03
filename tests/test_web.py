@@ -125,3 +125,18 @@ def test_starting_point_data_round_trips():
     assert seed["narrator"] == "Douglas Adams" and seed["series"] == "Dirk Gently (abridged)"
     assert seed["year"] == "2010" and seed["asin"] == "B0036IPPB2" and seed["summary"] == cand["summary"]
     assert 'id="manual-form"' in page
+
+
+def test_current_tags():
+    import wave
+    d = tempfile.mkdtemp()
+    wav = os.path.join(d, "01 Song.wav")
+    with wave.open(wav, "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(8000); w.writeframes(b"\0\0" * 8000)
+    rid = db.run("INSERT INTO reviews(kind,drop_path,title,reason,data,created,updated) VALUES('music',?,'A - B','r',?,1,1)",
+                 d, db.jdump({"paths": [wav, os.path.join(d, "gone.mp3")], "current": {"files": 2}, "candidates": []}))
+    c = client()
+    page = c.get(f"/review/{rid}").get_data(as_text=True)
+    assert "Show current tags" in page and f"/review/{rid}/tags" in page
+    html = c.get(f"/review/{rid}/tags").get_data(as_text=True)
+    assert "01 Song.wav" in html and "0:01" in html and "no longer in the inbox" in html

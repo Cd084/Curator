@@ -194,6 +194,42 @@ def _waiting_on(job: dict | None) -> dict | None:
     return info
 
 
+TAG_FIELDS = ("artist", "title", "album", "albumartist", "track", "tracktotal", "disc", "disctotal",
+              "year", "genre", "label", "comp")
+
+
+def read_tags(path: str) -> dict:
+    """The tags a file has right now (what Curator would keep with "as-is")."""
+    from mediafile import MediaFile
+    out = {"file": os.path.basename(path), "error": ""}
+    try:
+        mf = MediaFile(path)
+    except Exception as e:
+        out["error"] = str(e) or type(e).__name__
+        return out
+    for f in TAG_FIELDS:
+        out[f] = getattr(mf, f, None)
+    out["length"] = mf.length or 0
+    out["quality"] = f"{mf.format or ''} {round((mf.bitrate or 0) / 1000)} kb/s" + (
+        f" {mf.bitdepth}-bit" if getattr(mf, "bitdepth", 0) else "") + (
+        f" {round((mf.samplerate or 0) / 1000, 1)} kHz" if mf.samplerate else "")
+    out["mb_trackid"] = mf.mb_trackid or ""
+    out["mb_albumid"] = mf.mb_albumid or ""
+    out["art"] = bool(mf.art)
+    return out
+
+
+@app.route("/review/<int:rid>/tags")
+def review_tags(rid):
+    r = db.one("SELECT * FROM reviews WHERE id=? AND kind='music'", rid)
+    if not r:
+        abort(404)
+    paths = db.jload(r["data"]).get("paths", [])
+    rows = [read_tags(p) if os.path.exists(p) else {"file": os.path.basename(p), "error": "no longer in the inbox"}
+            for p in paths]
+    return render_template("_tags.html", rows=rows)
+
+
 @app.route("/review/<int:rid>")
 def review(rid):
     r = db.one("SELECT * FROM reviews WHERE id=?", rid)

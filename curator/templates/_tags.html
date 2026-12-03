@@ -1,0 +1,32 @@
+{% set shared = {} %}
+{% for f in ('albumartist', 'album', 'year', 'genre', 'label') %}
+  {% set vals = rows | rejectattr('error') | map(attribute=f) | unique | list %}
+  {% if vals | length == 1 %}{% set _ = shared.update({f: vals[0]}) %}{% endif %}
+{% endfor %}
+{% if shared %}
+<p class="small">All files: {% for k, v in shared.items() %}<span class="chip">{{ k }}</span> {{ v if v not in (None, '') else '—' }}{% if not loop.last %} · {% endif %}{% endfor %}</p>
+{% endif %}
+<div class="tablewrap"><table class="small tags">
+  <tr><th>File</th><th>Disc/Track</th><th>Artist</th><th>Title</th>
+    {% if 'album' not in shared %}<th>Album</th>{% endif %}
+    {% if 'albumartist' not in shared %}<th>Album artist</th>{% endif %}
+    {% if 'year' not in shared %}<th>Year</th>{% endif %}
+    <th class="hide-sm">Length</th><th class="hide-sm">Quality</th><th class="hide-sm">Cover</th><th class="hide-sm">MusicBrainz</th></tr>
+  {% for t in rows %}
+  {% if t.error %}<tr><td class="path">{{ t.file }}</td><td colspan="10" class="bad">{{ t.error }}</td></tr>
+  {% else %}
+  <tr>
+    <td class="path">{{ t.file }}</td>
+    <td>{% if t.disc %}{{ t.disc }}{% if t.disctotal %}/{{ t.disctotal }}{% endif %}-{% endif %}{{ t.track or '—' }}{% if t.tracktotal %}/{{ t.tracktotal }}{% endif %}</td>
+    <td>{{ t.artist or '—' }}</td><td>{{ t.title or '—' }}</td>
+    {% if 'album' not in shared %}<td>{{ t.album or '—' }}</td>{% endif %}
+    {% if 'albumartist' not in shared %}<td>{{ t.albumartist or '—' }}</td>{% endif %}
+    {% if 'year' not in shared %}<td>{{ t.year or '—' }}</td>{% endif %}
+    <td class="hide-sm">{{ '%d:%02d' % (t.length // 60, t.length % 60) }}</td>
+    <td class="hide-sm">{{ t.quality }}</td>
+    <td class="hide-sm">{{ 'yes' if t.art else '—' }}</td>
+    <td class="hide-sm">{% if t.mb_trackid %}<a href="https://musicbrainz.org/recording/{{ t.mb_trackid }}" target="_blank" rel="noopener">tagged</a>{% else %}—{% endif %}</td>
+  </tr>
+  {% endif %}
+  {% endfor %}
+</table></div>
