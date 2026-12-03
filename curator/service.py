@@ -297,6 +297,16 @@ def _scheduler() -> None:
         time.sleep(max(15, cfg.inbox_poll_seconds))
 
 
+def _clean_tmp() -> None:
+    """Half-written .m4b files from builds interrupted by a restart."""
+    tmp = os.path.join(cfg.books_library, ".curator-tmp")
+    try:
+        for f in os.listdir(tmp):
+            os.remove(os.path.join(tmp, f))
+    except OSError:
+        pass
+
+
 def start() -> None:
     db.init()
     cfg.apply_overrides(db.get("settings", {}))
@@ -305,5 +315,6 @@ def start() -> None:
             os.makedirs(d, exist_ok=True)
         except OSError as e:
             log.warning("cannot create %s: %s", d, e)
+    _clean_tmp()
     jobs.start_workers()
     threading.Thread(target=_scheduler, name="scheduler", daemon=True).start()
