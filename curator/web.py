@@ -27,11 +27,15 @@ def _secret_key() -> str:
     return k
 
 
-@app.before_request
-def _auth():
+def init_app() -> None:
     if not app.secret_key:
         app.secret_key = _secret_key()
         app.config.update(SESSION_COOKIE_SAMESITE="Lax", SESSION_COOKIE_HTTPONLY=True)
+
+
+@app.before_request
+def _auth():
+    init_app()
     if request.endpoint in ("login", "healthz", "static"):
         return None
     if cfg.admin_password and not session.get("ok"):

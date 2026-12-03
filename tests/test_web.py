@@ -56,6 +56,15 @@ def test_pages_render():
         assert r.status_code == 200, (path, r.status_code)
 
 
+def test_first_request_can_be_login():
+    import importlib
+    import curator.web as w
+    w.app.secret_key = None
+    w.init_app()
+    c = w.app.test_client()
+    assert c.post("/login", data={"password": "pw"}).status_code == 302
+
+
 def test_bad_password():
     c = app.test_client()
     r = c.post("/login", data={"password": "nope"})

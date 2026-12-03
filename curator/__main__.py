@@ -19,6 +19,8 @@ def main() -> None:
     from .web import app
 
     service.start()
+    from .web import init_app
+    init_app()  # session key must exist before the first request opens a session
     logging.info("Curator on port %s", cfg.port)
     serve(app, host="0.0.0.0", port=cfg.port, threads=8)
 
