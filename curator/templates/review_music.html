@@ -45,6 +45,17 @@
 </div>
 {% else %}<p class="muted">MusicBrainz found nothing for these files.</p>{% endif %}
 
+<h2>Search MusicBrainz</h2>
+{% set q = d.search or {} %}
+<form method="post" action="/review/{{ r.id }}/music" class="card">
+  <input type="hidden" name="action" value="search">
+  <div class="fields">
+    <label>Artist<input type="text" name="artist" value="{{ q.artist if d.search else (d.current.artist or '') }}"></label>
+    <label>Album<input type="text" name="album" value="{{ q.album if d.search else (d.current.album or '') }}"></label>
+  </div>
+  <p style="margin-bottom:0"><button class="primary" {{ 'disabled' if busy }}>Search</button></p>
+</form>
+
 <h2>Other options</h2>
 <div class="card">
   <form method="post" action="/review/{{ r.id }}/music" class="row">

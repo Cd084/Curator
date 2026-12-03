@@ -29,15 +29,14 @@ def _get(url: str, **params):
     r.raise_for_status()
 
 
-def search(title: str = "", author: str = "", keywords: str = "", n: int = 10) -> list[dict]:
+def search(title: str = "", author: str = "", keywords: str = "", narrator: str = "", publisher: str = "",
+           n: int = 10) -> list[dict]:
     params = {"num_results": n, "products_sort_by": "Relevance",
               "response_groups": "contributors,product_attrs,product_desc,series,media,product_extended_attrs"}
-    if title:
-        params["title"] = title
-    if author:
-        params["author"] = author
-    if keywords:
-        params["keywords"] = keywords
+    for k, v in (("title", title), ("author", author), ("keywords", keywords), ("narrator", narrator),
+                 ("publisher", publisher)):
+        if v:
+            params[k] = v
     d = _get(f"https://api.audible.{TLD.get(cfg.audible_region, 'com')}/1.0/catalog/products", **params) or {}
     return [_product(p) for p in d.get("products", []) if p.get("title")]
 

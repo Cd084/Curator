@@ -157,3 +157,26 @@ def cover_file(folder: str) -> str | None:
         if f.lower().endswith((".jpg", ".jpeg", ".png")):
             return os.path.join(folder, f)
     return None
+
+
+def embedded_cover(path: str) -> bytes | None:
+    """Cover picture stored inside an audio file (MP3 APIC, MP4 covr, FLAC)."""
+    try:
+        f = mutagen.File(path)
+    except Exception:
+        return None
+    if f is None:
+        return None
+    tags = f.tags or {}
+    try:
+        if "covr" in tags and tags["covr"]:
+            return bytes(tags["covr"][0])
+        for k in list(tags.keys()):
+            if str(k).startswith("APIC"):
+                return tags[k].data
+        pics = getattr(f, "pictures", None)
+        if pics:
+            return pics[0].data
+    except Exception:
+        return None
+    return None

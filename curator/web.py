@@ -140,7 +140,7 @@ def review_list():
 def _review_jobs() -> set[int]:
     out = set()
     for r in db.q("SELECT params FROM jobs WHERE status IN ('queued','running') AND kind IN "
-                  "('music_review','book_one','book_research','music_lookup')"):
+                  "('music_review','book_one','book_research','music_lookup','music_search')"):
         rid = db.jload(r["params"]).get("review_id")
         if rid:
             out.add(rid)
@@ -173,6 +173,11 @@ def review_music(rid):
         jobs.submit("music_lookup", f"Look up release for: {r['title']}",
                     {"review_id": rid, "mbid": _mbid(request.form["mbid"])})
         return redirect(url_for("review", rid=rid))
+    if action == "search":
+        jobs.submit("music_search", f"Search MusicBrainz: {request.form.get('artist', '')} - {request.form.get('album', '')}",
+                    {"review_id": rid, "artist": request.form.get("artist", "").strip(),
+                     "album": request.form.get("album", "").strip()}, dedupe=False)
+        return redirect(url_for("review", rid=rid))
     if action == "dismiss":
         return _dismiss(rid)
     mbid = _mbid(request.form.get("mbid", ""))
@@ -188,11 +193,31 @@ def review_book(rid):
     data = db.jload(r["data"])
     action = request.form["action"]
     if action == "search":
-        jobs.submit("book_research", f"Search Audible: {request.form.get('title')}",
-                    {"review_id": rid, "title": request.form.get("title", ""), "author": request.form.get("author", "")})
+        from .books.identify import SEARCH_FIELDS
+        fields = {k: request.form.get(k, "").strip() for k in SEARCH_FIELDS}
+        if not any(fields.values()):
+            return redirect(url_for("review", rid=rid))
+        label = ", ".join(v for v in fields.values() if v)
+        jobs.submit("book_research", f"Search Audible: {label}"[:120], {"review_id": rid, **fields}, dedupe=False)
         return redirect(url_for("review", rid=rid))
     if action == "dismiss":
         return _dismiss(rid)
+    if action == "manual":
+        from .books.pipeline import manual_meta
+        keys = ("title", "author", "narrator", "series", "series_index", "year", "publisher", "summary",
+                "cover_url", "asin", "author_image", "author_bio")
+        manual = {k: request.form.get(k, "").strip() for k in keys}
+        try:
+            manual_meta(manual)
+        except ValueError as e:
+            data["manual_error"] = str(e)
+            data["manual"] = manual
+            db.run("UPDATE reviews SET data=? WHERE id=?", db.jdump(data), rid)
+            return redirect(url_for("review", rid=rid) + "#manual")
+        jobs.submit("book_one", f"Build book from your details: {manual['author']} - {manual['title']}",
+                    {"unit": data["unit"], "mode": data["mode"], "drop": r["drop_path"], "manual": manual,
+                     "review_id": rid})
+        return _next(r)
     asin = request.form.get("asin", "").strip().upper()
     if not asin:
         abort(400)

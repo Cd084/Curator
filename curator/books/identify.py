@@ -159,6 +159,9 @@ def score(c: dict, guess: dict, minutes: float) -> dict:
     if minutes and c.get("runtime_min"):
         d = min(minutes, c["runtime_min"]) / max(minutes, c["runtime_min"])
         parts.append((d, 0.2))
+    if guess.get("publisher") and c.get("publisher"):
+        if sim(guess["publisher"], c["publisher"]) > 0.8:
+            parts.append((1, 0.05))
     if guess.get("narrator") and c.get("narrators"):
         nmatch = max(sim(guess["narrator"], n) for n in c["narrators"])
         if nmatch > 0.8:
@@ -225,3 +228,48 @@ def decide(cands: list[dict], threshold: float, guess_author: str = "") -> tuple
         if second["score"] > best["score"] - 0.03 and same_book and best.get("length_ratio") is None:
             return None, "Several editions fit equally well"
     return best, ""
+
+
+SEARCH_FIELDS = ("title", "author", "narrator", "publisher", "series", "keywords")
+
+
+def manual_search(fields: dict, minutes: float) -> list[dict]:
+    """Audible search with whatever the user typed (any of SEARCH_FIELDS).
+
+    Tries all fields together first, then looser combinations, so a typo in
+    one field doesn't hide everything."""
+    f = {k: (fields.get(k) or "").strip() for k in SEARCH_FIELDS}
+    kw = " ".join(x for x in (f["series"], f["keywords"]) if x)
+    full = {"title": f["title"], "author": f["author"], "narrator": f["narrator"], "publisher": f["publisher"],
+            "keywords": kw}
+    queries = [full]
+    if f["title"]:
+        queries += [{"title": f["title"], "author": f["author"]}, {"title": f["title"], "narrator": f["narrator"]},
+                    {"keywords": " ".join(x for x in (f["title"], f["author"], f["narrator"]) if x)}]
+    if f["narrator"]:
+        queries.append({"narrator": f["narrator"], "author": f["author"], "keywords": kw})
+    if f["publisher"]:
+        queries.append({"publisher": f["publisher"], "author": f["author"], "keywords": kw or f["title"]})
+    if kw:
+        queries.append({"keywords": " ".join(x for x in (kw, f["author"]) if x)})
+    found: dict[str, dict] = {}
+    seen = set()
+    for q in queries:
+        q = {k: v for k, v in q.items() if v}
+        key = tuple(sorted(q.items()))
+        if not q or key in seen:
+            continue
+        seen.add(key)
+        for c in audible.search(n=20, **q):
+            found.setdefault(c["asin"], c)
+        if len(found) >= 25:
+            break
+    guess = {"title": f["title"] or f["series"] or f["keywords"], "author": f["author"],
+             "narrator": f["narrator"], "publisher": f["publisher"]}
+    out = []
+    for c in found.values():
+        c = dict(c)
+        c.update(score(c, guess, minutes))
+        out.append(c)
+    out.sort(key=lambda c: c["score"], reverse=True)
+    return out[:15]

@@ -8,7 +8,7 @@ os.environ["DATA_DIR"] = tempfile.mkdtemp()
 os.environ["ADMIN_PASSWORD"] = "pw"
 os.environ["PLEX_URL"] = ""
 
-from curator import db  # noqa: E402
+from curator import db, service  # noqa: E402,F401  (service registers the job handlers)
 from curator.config import cfg  # noqa: E402
 from curator.web import app  # noqa: E402
 
@@ -60,3 +60,24 @@ def test_bad_password():
     c = app.test_client()
     r = c.post("/login", data={"password": "nope"})
     assert b"Wrong password" in r.data
+
+
+def test_book_search_and_manual_actions_queue_jobs():
+    c = client()
+    rid = db.run("INSERT INTO reviews(kind,drop_path,title,reason,data,created,updated) VALUES('book','/b/y','X - Y','r',?,1,1)",
+                 db.jdump({"unit": {"path": "/b/y", "files": []}, "mode": "legacy",
+                           "hints": {"folders": [], "file_names": [], "file_count": 1, "tags": {}, "minutes": 60},
+                           "guess": {"title": "Y", "author": "X"}, "candidates": []}))
+    c.post(f"/review/{rid}/book", data={"action": "search", "narrator": "Wil Wheaton", "publisher": "Audible Studios"})
+    j = db.one("SELECT * FROM jobs WHERE kind='book_research' ORDER BY id DESC")
+    p = db.jload(j["params"])
+    assert p["narrator"] == "Wil Wheaton" and p["publisher"] == "Audible Studios" and p["review_id"] == rid
+    # missing title -> error shown, no job
+    c.post(f"/review/{rid}/book", data={"action": "manual", "title": "", "author": "X"})
+    assert db.one("SELECT COUNT(*) n FROM jobs WHERE kind='book_one'")["n"] == 0
+    assert "required" in db.jload(db.one("SELECT data FROM reviews WHERE id=?", rid)["data"])["manual_error"]
+    assert c.get(f"/review/{rid}").status_code == 200
+    c.post(f"/review/{rid}/book", data={"action": "manual", "title": "Y", "author": "Last, First", "narrator": "N"})
+    j = db.one("SELECT * FROM jobs WHERE kind='book_one' ORDER BY id DESC")
+    p = db.jload(j["params"])
+    assert p["manual"]["title"] == "Y" and p["mode"] == "legacy"

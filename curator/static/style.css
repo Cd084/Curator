@@ -46,6 +46,12 @@ button:hover { filter: brightness(1.05); }
 input[type=text], input[type=password], input[type=number] { font: inherit; padding: 6px 9px; border-radius: 7px;
   border: 1px solid var(--line); background: var(--bg); color: var(--text); min-width: 0; }
 form.inline { display: inline; }
+textarea { font: inherit; padding: 6px 9px; border-radius: 7px; border: 1px solid var(--line); background: var(--bg);
+  color: var(--text); width: 100%; resize: vertical; }
+.fields { display: grid; gap: 10px 14px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); margin-bottom: 8px; }
+.fields label, label.block { display: flex; flex-direction: column; gap: 3px; font-size: 13px; color: var(--muted); }
+label.block { margin: 8px 0; }
+.fields input { width: 100%; }
 .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .chip { display: inline-block; padding: 1px 8px; border-radius: 10px; background: var(--chip); font-size: 12px; margin: 1px 2px 1px 0; }
 .ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); }

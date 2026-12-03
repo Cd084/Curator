@@ -69,7 +69,7 @@ def _narrators(names: list[str]) -> list[str]:
 
 
 def _existing(meta: dict) -> dict | None:
-    r = db.one("SELECT * FROM books WHERE asin=? ORDER BY id DESC", meta["asin"])
+    r = db.one("SELECT * FROM books WHERE asin=? ORDER BY id DESC", meta["asin"]) if meta["asin"] else None
     if r and os.path.exists(r["path"]):
         return {"path": r["path"], "bitrate": r["bitrate"] or 0, "duration": r["duration"] or 0, "id": r["id"]}
     _, final = build.target_paths(meta)
@@ -79,7 +79,24 @@ def _existing(meta: dict) -> dict | None:
     return None
 
 
-def process(unit: dict, mode: str, drop: str, ctx=None, asin: str = "", review_id: int | None = None) -> dict:
+def manual_meta(m: dict) -> dict:
+    """Metadata typed in on the review page (no Audible match needed)."""
+    def g(k):
+        return (m.get(k) or "").strip()
+    if not g("title") or not g("author"):
+        raise ValueError("title and author are required")
+    year = g("year")[:4]
+    return {
+        "asin": g("asin").upper(), "title": g("title"), "subtitle": "", "author": identify.flip_name(g("author")),
+        "author_asin": None, "authors": [g("author")], "narrator": g("narrator"), "series": g("series"),
+        "series_index": g("series_index"), "year": year if year.isdigit() else "", "summary": g("summary"),
+        "publisher": g("publisher"), "cover": g("cover_url"), "runtime_min": 0,
+        "author_image": g("author_image"), "author_bio": g("author_bio"), "manual": True,
+    }
+
+
+def process(unit: dict, mode: str, drop: str, ctx=None, asin: str = "", review_id: int | None = None,
+            manual: dict | None = None) -> dict:
     infos = _infos(unit)
     if not infos:
         raise RuntimeError("no playable audio files")
@@ -87,7 +104,9 @@ def process(unit: dict, mode: str, drop: str, ctx=None, asin: str = "", review_i
     h = identify.hints(unit, infos, _base(mode))
     if ctx:
         ctx.progress(0.02, "Identifying", force=True)
-    if asin:
+    if manual:
+        chosen = None
+    elif asin:
         b = audible.book(asin)
         if not b:
             raise ValueError(f"Audible has no book {asin}")
@@ -100,7 +119,12 @@ def process(unit: dict, mode: str, drop: str, ctx=None, asin: str = "", review_i
             rid = _review(unit, mode, h, guess, cands, reason, drop)
             return {"review": rid, "reason": reason}
 
-    meta = _meta_from(chosen, "" if asin else guess.get("title", ""))
+    if manual:
+        meta = manual_meta(manual)
+        if meta["author_image"] or meta["author_bio"]:
+            db.put(f"author_override:{meta['author']}", {"image": meta["author_image"], "bio": meta["author_bio"]})
+    else:
+        meta = _meta_from(chosen, "" if asin else guess.get("title", ""))
     ratio = (min(minutes, meta["runtime_min"]) / max(minutes, meta["runtime_min"])) if meta["runtime_min"] else 1
     if ratio < 0.9:
         # Probably a different edition/recording than Audible's: their
@@ -125,7 +149,9 @@ def process(unit: dict, mode: str, drop: str, ctx=None, asin: str = "", review_i
         c = probe.cover_file(unit["path"] if os.path.isdir(unit["path"]) else os.path.dirname(unit["path"]))
         if c:
             meta["cover_bytes"] = open(c, "rb").read()
-    chapters = build.choose_chapters(infos, audible.chapters(meta["asin"]))
+    if not meta["cover_bytes"]:
+        meta["cover_bytes"] = probe.embedded_cover(infos[0].path)
+    chapters = build.choose_chapters(infos, audible.chapters(meta["asin"]) if meta["asin"] else None)
 
     def prog(f):
         if ctx:
@@ -210,15 +236,16 @@ def plex_pending(plex, ctx=None) -> dict:
         if not album:
             continue
         bk = audible.book(r["asin"]) if r["asin"] else None
-        if bk and bk.get("summary"):
-            plex.edit(album["ratingKey"], 9, sec["key"], summary=bk["summary"])
+        summary = (bk or {}).get("summary") or _tag_summary(r["path"])
+        if summary:
+            plex.edit(album["ratingKey"], 9, sec["key"], summary=summary)
         if r["author"] not in authors_done:
             arts = [a for a in plex.find(sec["key"], 8, r["author"]) if a.get("title") == r["author"]]
             if arts:
-                info = {}
-                if r["author_asin"]:
+                info = {k: v for k, v in (db.get(f"author_override:{r['author']}") or {}).items() if v}
+                if r["author_asin"] and not (info.get("image") and info.get("bio")):
                     au = audible.author(r["author_asin"]) or {}
-                    info = {"image": au.get("image"), "bio": au.get("bio")}
+                    info = {"image": info.get("image") or au.get("image"), "bio": info.get("bio") or au.get("bio")}
                 if not info.get("image") or not info.get("bio"):
                     ol = artistinfo.openlibrary_author(r["author"])
                     info = {"image": info.get("image") or ol.get("image"), "bio": info.get("bio") or ol.get("bio")}
@@ -236,3 +263,12 @@ def _only_empty_dirs(path: str) -> bool:
         if files:
             return False
     return True
+
+
+def _tag_summary(path: str) -> str:
+    try:
+        from mutagen.mp4 import MP4
+        t = MP4(path).tags or {}
+        return str((t.get("ldes") or t.get("desc") or [""])[0])
+    except Exception:
+        return ""

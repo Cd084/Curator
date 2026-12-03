@@ -61,6 +61,12 @@ def h_music_lookup(ctx, p):
     return importer.recheck_review(p["review_id"], p["mbid"])
 
 
+@handler("music_search", "music")
+def h_music_search(ctx, p):
+    from .music import importer
+    return importer.search_review(p["review_id"], p.get("artist", ""), p.get("album", ""))
+
+
 @handler("music_sync", "music")
 def h_music_sync(ctx, p):
     from .music import beetsenv, library
@@ -144,7 +150,7 @@ def h_book_drop(ctx, p):
 def h_book_one(ctx, p):
     from .books import pipeline
     res = pipeline.process(p["unit"], p["mode"], p["drop"], ctx, asin=p.get("asin", ""),
-                           review_id=p.get("review_id"))
+                           review_id=p.get("review_id"), manual=p.get("manual"))
     if p["mode"] == "inbox":
         pipeline.finish_drop(p["drop"])
     return res
@@ -152,13 +158,15 @@ def h_book_one(ctx, p):
 
 @handler("book_research", "books")
 def h_book_research(ctx, p):
-    """New Audible search for a review, with the user's title/author."""
+    """New Audible search for a review with what the user typed: any of
+    title, author, narrator, publisher, series, keywords."""
     from .books import identify
     r = db.one("SELECT * FROM reviews WHERE id=?", p["review_id"])
     data = db.jload(r["data"])
-    guess = {"title": p.get("title", ""), "author": p.get("author", ""), "narrator": data["guess"].get("narrator", "")}
-    data["guess"] = guess
-    data["candidates"] = identify.candidates(guess, data["hints"]["minutes"])
+    fields = {k: (p.get(k) or "").strip() for k in identify.SEARCH_FIELDS}
+    data["search"] = fields
+    data["candidates"] = identify.manual_search(fields, data["hints"]["minutes"])
+    data["searched_at"] = time.time()
     db.run("UPDATE reviews SET data=?, updated=? WHERE id=?", db.jdump(data), time.time(), p["review_id"])
     return {"candidates": len(data["candidates"])}
 

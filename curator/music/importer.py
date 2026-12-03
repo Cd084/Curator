@@ -288,3 +288,23 @@ def _only_empty_dirs(path: str) -> bool:
         if files:
             return False
     return True
+
+
+def search_review(review_id: int, artist: str, album: str) -> dict:
+    """MusicBrainz text search with the artist/album the user typed."""
+    r = db.one("SELECT * FROM reviews WHERE id=?", review_id)
+    data = db.jload(r["data"])
+    beetsenv.setup()
+    from beets import library
+    from beets.autotag.match import tag_album
+    from beets.autotag.source import Source
+    items = [library.Item.from_path(bytestring_path(p)) for p in data["paths"] if os.path.exists(p)]
+    if not items:
+        raise ValueError("the files are no longer in the inbox")
+    src = Source.from_items(items)
+    proposal = tag_album(src, search_artist=artist or src.artist, search_name=album or src.name)
+    cands = [_candidate(m, i < 5) for i, m in enumerate(proposal.candidates[:10])]
+    data["candidates"] = cands
+    data["search"] = {"artist": artist, "album": album}
+    db.run("UPDATE reviews SET data=?, updated=? WHERE id=?", db.jdump(data), time.time(), review_id)
+    return {"candidates": len(cands)}

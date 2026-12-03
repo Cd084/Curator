@@ -16,7 +16,7 @@
 </table></div>
 </details>
 
-<h2>Audible candidates</h2>
+<h2>Audible candidates{% if d.search %} <span class="muted small">for your search</span>{% endif %}</h2>
 {% if d.candidates %}
 <div class="cands">
 {% for c in d.candidates %}
@@ -42,24 +42,59 @@
 </div>
 {% endfor %}
 </div>
-{% else %}<p class="muted">Audible found nothing for the guess above. Try searching with a corrected title or author.</p>{% endif %}
+{% else %}<p class="muted">Audible found nothing. Search below with other details (narrator, publisher, series...), or enter the details yourself.</p>{% endif %}
 
-<h2>Other options</h2>
-<div class="card">
-  <form method="post" action="/review/{{ r.id }}/book" class="row">
-    <input type="hidden" name="action" value="search">
-    <input type="text" name="title" value="{{ d.guess.title }}" placeholder="Title" style="flex:2;min-width:200px">
-    <input type="text" name="author" value="{{ d.guess.author }}" placeholder="Author" style="flex:1;min-width:160px">
-    <button {{ 'disabled' if busy }}>Search Audible</button>
-  </form>
-  <form method="post" action="/review/{{ r.id }}/book" class="row" style="margin-top:10px">
-    <input type="hidden" name="action" value="choose">
-    <input type="text" name="asin" placeholder="Audible ASIN (e.g. B002V1OF70)" style="flex:1;min-width:200px" required>
-    <button {{ 'disabled' if busy }}>Use this ASIN</button>
-  </form>
-  <div class="row" style="margin-top:10px">
-    <form method="post" action="/review/{{ r.id }}/book" class="inline"><input type="hidden" name="action" value="dismiss">
-      <button class="danger">Dismiss (leave files where they are)</button></form>
+<h2>Search Audible</h2>
+{% set q = d.search or {} %}
+<form method="post" action="/review/{{ r.id }}/book" class="card">
+  <input type="hidden" name="action" value="search">
+  <div class="fields">
+    <label>Title<input type="text" name="title" value="{{ q.title if d.search else d.guess.title }}"></label>
+    <label>Author<input type="text" name="author" value="{{ q.author if d.search else d.guess.author }}"></label>
+    <label>Narrator<input type="text" name="narrator" value="{{ q.narrator if d.search else (d.guess.narrator or '') }}"></label>
+    <label>Publisher<input type="text" name="publisher" value="{{ q.publisher or '' }}"></label>
+    <label>Series<input type="text" name="series" value="{{ q.series if d.search else (d.guess.series or '') }}"></label>
+    <label>Other keywords<input type="text" name="keywords" value="{{ q.keywords or '' }}"></label>
   </div>
+  <p class="muted small">Fill in any of these; empty ones are ignored. Curator tries them all together first, then looser combinations.
+    {% if d.searched_at %}Last search {{ fmt_ago(d.searched_at) }}.{% endif %}</p>
+  <button class="primary" {{ 'disabled' if busy }}>Search</button>
+</form>
+
+<h2>Use an Audible ASIN</h2>
+<form method="post" action="/review/{{ r.id }}/book" class="card row">
+  <input type="hidden" name="action" value="choose">
+  <input type="text" name="asin" placeholder="e.g. B002V1OF70 (from the book's audible.com address)" style="flex:1;min-width:200px" required>
+  <button {{ 'disabled' if busy }}>Use this ASIN</button>
+</form>
+
+<h2 id="manual">Enter the details yourself</h2>
+{% set m = d.manual or {} %}
+{% set t = d.hints.tags %}
+<form method="post" action="/review/{{ r.id }}/book" class="card">
+  <input type="hidden" name="action" value="manual">
+  {% if d.manual_error %}<p class="bad">{{ d.manual_error }}</p>{% endif %}
+  <p class="muted small" style="margin-top:0">For books Audible doesn't have. Curator builds the .m4b with exactly this information.
+    Only title and author are required.</p>
+  <div class="fields">
+    <label>Title *<input type="text" name="title" required value="{{ m.title or d.guess.title }}"></label>
+    <label>Author * <span class="muted small">(becomes the Plex artist)</span><input type="text" name="author" required value="{{ m.author or d.guess.author }}"></label>
+    <label>Narrator<input type="text" name="narrator" value="{{ m.narrator or d.guess.narrator or t.composer or '' }}"></label>
+    <label>Series<input type="text" name="series" value="{{ m.series or d.guess.series or '' }}"></label>
+    <label>Number in series<input type="text" name="series_index" value="{{ m.series_index or d.guess.series_index or '' }}"></label>
+    <label>Year<input type="text" name="year" value="{{ m.year or (t.date or '')[:4] }}"></label>
+    <label>Publisher<input type="text" name="publisher" value="{{ m.publisher or '' }}"></label>
+    <label>ASIN or ISBN (optional)<input type="text" name="asin" value="{{ m.asin or '' }}"></label>
+    <label>Cover image URL<input type="text" name="cover_url" value="{{ m.cover_url or '' }}" placeholder="empty = picture in the folder or inside the files"></label>
+    <label>Author photo URL<input type="text" name="author_image" value="{{ m.author_image or '' }}" placeholder="empty = Open Library"></label>
+  </div>
+  <label class="block">Summary<textarea name="summary" rows="4">{{ m.summary or t.comment or '' }}</textarea></label>
+  <label class="block">Author bio <span class="muted small">(empty = Open Library)</span><textarea name="author_bio" rows="3">{{ m.author_bio or '' }}</textarea></label>
+  <p style="margin-bottom:0"><button class="primary" {{ 'disabled' if busy }}>Build with these details</button></p>
+</form>
+
+<div class="row" style="margin-top:16px">
+  <form method="post" action="/review/{{ r.id }}/book" class="inline"><input type="hidden" name="action" value="dismiss">
+    <button class="danger">Dismiss (leave files where they are)</button></form>
 </div>
 {% endblock %}
