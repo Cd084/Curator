@@ -25,6 +25,7 @@
 <main>
 {% block body %}{% endblock %}
 </main>
+<script src="{{ url_for('static', filename='live.js') }}?v={{ version }}" defer></script>
 {% block scripts %}{% endblock %}
 </body>
 </html>

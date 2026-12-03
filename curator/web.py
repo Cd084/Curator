@@ -70,11 +70,20 @@ def healthz():
 def _globals():
     counts = {r["kind"]: r["n"] for r in db.q("SELECT kind, COUNT(*) n FROM reviews WHERE status='pending' GROUP BY kind")}
     return {"version": __version__, "review_counts": counts, "auth": bool(cfg.admin_password),
-            "fmt_time": _fmt_time, "fmt_ago": _fmt_ago}
+            "fmt_time": _fmt_time, "fmt_ago": _fmt_ago, "fmt_dur": _fmt_dur}
 
 
 def _fmt_time(ts):
     return time.strftime("%Y-%m-%d %H:%M", time.localtime(ts)) if ts else ""
+
+
+def _fmt_dur(s):
+    s = int(max(0, s or 0))
+    if s >= 3600:
+        return f"{s // 3600}h {s % 3600 // 60}m"
+    if s >= 60:
+        return f"{s // 60}m {s % 60:02d}s"
+    return f"{s}s"
 
 
 def _fmt_ago(ts):
@@ -100,8 +109,7 @@ def _disk(path: str) -> dict | None:
 @app.route("/")
 def dashboard():
     drops = db.q("SELECT * FROM drops WHERE kind IN ('music','book') AND status != 'done' ORDER BY updated DESC LIMIT 50")
-    active = db.q("SELECT * FROM jobs WHERE status IN ('running','queued') ORDER BY status='running' DESC, id LIMIT 30")
-    queued_total = db.one("SELECT COUNT(*) n FROM jobs WHERE status='queued'")["n"]
+    active, queued_total = active_jobs(10)
     events = db.q("SELECT * FROM events ORDER BY id DESC LIMIT 40")
     held = db.one("SELECT COUNT(*) n FROM quarantine WHERE status='held'")["n"]
     dupes = db.one("SELECT COUNT(*) n FROM dupes WHERE status='open'")["n"]
@@ -109,15 +117,33 @@ def dashboard():
     disks = {"Music": _disk(cfg.music_library), "Audiobooks": _disk(cfg.books_library)}
     paths = {"Music inbox": cfg.music_inbox, "Audiobook inbox": cfg.books_inbox}
     return render_template("dashboard.html", drops=drops, active=active, queued_total=queued_total, events=events,
+                           running_ids=",".join(str(j["id"]) for j in active if j["status"] == "running"),
                            held=held, dupes=dupes, books=books, disks=disks, paths=paths,
                            scan=db.get("scan_summary"), synced=db.get("library_synced"))
 
 
+def active_jobs(queued_limit: int = 50) -> tuple[list[dict], int]:
+    """Running jobs plus the first queued ones, with how many wait ahead."""
+    running = [dict(r) for r in db.q("SELECT id, kind, lane, title, status, progress, message, created, started, beat "
+                                     "FROM jobs WHERE status='running' ORDER BY id")]
+    queued_rows = db.q("SELECT id, kind, lane, title, status, progress, message, created, started, beat "
+                       "FROM jobs WHERE status='queued' ORDER BY id")
+    seen: dict[str, int] = {}
+    queued = []
+    for r in queued_rows:
+        d = dict(r)
+        d["ahead"] = seen.get(d["lane"], 0)
+        seen[d["lane"]] = d["ahead"] + 1
+        if len(queued) < queued_limit:
+            queued.append(d)
+    return running + queued, len(queued_rows)
+
+
 @app.route("/api/status")
 def api_status():
-    active = db.q("SELECT id, title, status, progress, message FROM jobs WHERE status IN ('running','queued') "
-                  "ORDER BY status='running' DESC, id LIMIT 30")
-    return jsonify(jobs=[dict(r) for r in active])
+    jobs_, queued_total = active_jobs()
+    counts = {r["kind"]: r["n"] for r in db.q("SELECT kind, COUNT(*) n FROM reviews WHERE status='pending' GROUP BY kind")}
+    return jsonify(now=time.time(), jobs=jobs_, queued=queued_total, reviews=counts)
 
 
 @app.post("/drops/retry")
@@ -134,7 +160,8 @@ def review_list():
     rows = db.q("SELECT * FROM reviews WHERE status='pending'" + (" AND kind=?" if kind else "") + " ORDER BY id",
                 *([kind] if kind else []))
     working = _review_jobs()
-    return render_template("review_list.html", rows=rows, kind=kind, working=working)
+    running = ",".join(str(r["id"]) for r in db.q("SELECT id FROM jobs WHERE status='running' ORDER BY id"))
+    return render_template("review_list.html", rows=rows, kind=kind, working=working, running_ids=running)
 
 
 def _review_jobs() -> set[int]:
@@ -330,8 +357,10 @@ def books_plex():
 
 @app.route("/jobs")
 def jobs_page():
-    rows = db.q("SELECT * FROM jobs ORDER BY id DESC LIMIT 300")
-    return render_template("jobs.html", rows=rows)
+    active, queued_total = active_jobs(200)
+    done = db.q("SELECT * FROM jobs WHERE status NOT IN ('running','queued') ORDER BY finished DESC LIMIT 200")
+    return render_template("jobs.html", active=active, queued_total=queued_total, done=done,
+                           running_ids=",".join(str(j["id"]) for j in active if j["status"] == "running"))
 
 
 @app.route("/jobs/<int:jid>")

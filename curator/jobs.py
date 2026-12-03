@@ -34,14 +34,17 @@ class Ctx:
         if not force and now - self._last < 1.0:
             return
         self._last = now
-        sets, args = [], []
+        sets, args = ["beat=?"], [now]
         if frac is not None:
             sets.append("progress=?"); args.append(max(0.0, min(1.0, frac)))
         if message is not None:
             sets.append("message=?"); args.append(message[:500])
-        if sets:
-            db.run(f"UPDATE jobs SET {', '.join(sets)} WHERE id=?", *args, self.id)
+        db.run(f"UPDATE jobs SET {', '.join(sets)} WHERE id=?", *args, self.id)
         self.check()
+
+    def step(self, message: str, frac: float | None = None) -> None:
+        """A new stage of the job: always shown straight away."""
+        self.progress(frac, message, force=True)
 
     def check(self) -> None:
         r = db.one("SELECT cancel FROM jobs WHERE id=?", self.id)
@@ -80,7 +83,8 @@ def _claim(lane: str) -> Any:
         r = c.execute("SELECT * FROM jobs WHERE lane=? AND status='queued' ORDER BY id LIMIT 1", (lane,)).fetchone()
         if not r:
             return None
-        c.execute("UPDATE jobs SET status='running', started=?, message='' WHERE id=?", (time.time(), r["id"]))
+        c.execute("UPDATE jobs SET status='running', started=?, beat=?, message='Starting' WHERE id=?",
+                  (time.time(), time.time(), r["id"]))
         return r
 
 
@@ -99,8 +103,8 @@ def _worker(lane: str) -> None:
         _, fn = HANDLERS[job["kind"]]
         try:
             result = fn(ctx, db.jload(job["params"], {}))
-            db.run("UPDATE jobs SET status='done', progress=1, finished=?, result=? WHERE id=?",
-                   time.time(), db.jdump(result), job["id"])
+            db.run("UPDATE jobs SET status='done', progress=1, finished=?, result=?, message=? WHERE id=?",
+                   time.time(), db.jdump(result), summarize(result), job["id"])
         except Cancelled:
             db.run("UPDATE jobs SET status='cancelled', finished=? WHERE id=?", time.time(), job["id"])
         except Exception as e:  # keep the worker alive whatever happens
@@ -109,6 +113,21 @@ def _worker(lane: str) -> None:
                    time.time(), f"{type(e).__name__}: {e}"[:500], db.jdump({"trace": traceback.format_exc()[-4000:]}),
                    job["id"])
             db.event(job["kind"], f"{job['title']} failed: {e}", "error")
+
+
+def summarize(result) -> str:
+    """One line for the Jobs page, e.g. 'applied: 1, review: 0'."""
+    if not isinstance(result, dict):
+        return ""
+    parts = []
+    for k, v in result.items():
+        if isinstance(v, bool) or v is None:
+            continue
+        if isinstance(v, (int, float)) or (isinstance(v, str) and len(v) < 120):
+            parts.append(f"{k.replace('_', ' ')}: {v}")
+        elif isinstance(v, list):
+            parts.append(f"{k.replace('_', ' ')}: {len(v)}")
+    return ", ".join(parts)[:300]
 
 
 def start_workers() -> None:

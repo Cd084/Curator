@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block body %}
 <h1>Review</h1>
+<div data-live="active" data-ids="{{ running_ids }}"></div>
 <div class="row" style="margin-bottom:12px">
   <a class="btn {{ 'primary' if not kind }}" href="/review">All</a>
   <a class="btn {{ 'primary' if kind == 'music' }}" href="/review?kind=music">Music ({{ review_counts.get('music', 0) }})</a>

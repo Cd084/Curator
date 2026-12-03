@@ -118,25 +118,54 @@ def build(infos: list[FileInfo], meta: dict, chapters: list[tuple[float, str]], 
                 del err_tail[:-30]
         th = threading.Thread(target=drain, daemon=True)
         th.start()
+        codecs = "/".join(sorted({i.codec.upper() for i in infos}))
+        what = "Copying audio (no re-encode)" if plan["copy"] else f"Encoding audio ({codecs} to AAC {plan['kbps']} kb/s)"
+        if progress:
+            progress(0.0, what)
+        speed, done_s = 0.0, 0.0
         for line in p.stdout:
-            if line.startswith("out_time_us=") and progress and total:
+            if line.startswith("speed="):
                 try:
-                    progress(min(1.0, int(line.split("=")[1]) / 1e6 / total))
+                    speed = float(line.split("=")[1].strip().rstrip("x") or 0)
                 except ValueError:
                     pass
+            elif line.startswith("out_time_us=") and total:
+                try:
+                    done_s = int(line.split("=")[1]) / 1e6
+                except ValueError:
+                    continue
+            elif line.startswith("progress=") and progress and total:
+                f = min(1.0, done_s / total)
+                msg = f"{what}: {round(f * 100)}%"
+                if speed > 0:
+                    msg += f" · {speed:g}x speed · about {_dur((total - done_s) / speed)} left"
+                progress(f, msg)
         p.wait()
         th.join(5)
         if p.returncode != 0:
             if os.path.exists(out):
                 os.remove(out)
             raise RuntimeError("ffmpeg failed: " + "".join(err_tail)[-800:])
+    if progress:
+        progress(1.0, "Writing tags, chapters and cover")
     tag(out, meta)
+    if progress:
+        progress(1.0, "Moving into the library")
     os.makedirs(folder, exist_ok=True)
     if meta.get("cover_bytes"):
         with open(os.path.join(folder, "cover.jpg"), "wb") as f:
             f.write(meta["cover_bytes"])
     os.replace(out, final) if _same_fs(out, final) else shutil.move(out, final)
     return final
+
+
+def _dur(sec: float) -> str:
+    sec = int(max(0, sec))
+    if sec >= 3600:
+        return f"{sec // 3600} h {sec % 3600 // 60} min"
+    if sec >= 60:
+        return f"{sec // 60} min"
+    return f"{sec} s"
 
 
 def _same_fs(a: str, b: str) -> bool:

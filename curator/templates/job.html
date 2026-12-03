@@ -2,9 +2,21 @@
 {% block body %}
 <p class="small"><a href="/jobs">← Jobs</a></p>
 <h1>{{ j.title }}</h1>
+<div data-live="job" data-job="{{ j.id }}" data-status="{{ j.status }}">
+{% if j.status in ('running', 'queued') %}
+<div class="card" data-job="{{ j.id }}">
+  <div class="row" style="gap:8px;flex-wrap:nowrap">{% if j.status == 'running' %}<span class="spin" aria-hidden="true"></span>{% endif %}
+    <div class="bar" style="flex:1"><div style="width:{{ [2, (j.progress * 100)|round|int]|max }}%"></div></div>
+    <strong data-f="pct">{{ (j.progress * 100)|round|int }}%</strong></div>
+  <p style="margin:8px 0 2px" data-f="msg">{{ j.message }}</p>
+  <div class="small muted"><span data-f="elapsed"></span> · <span data-f="beat"></span></div>
+  <form method="post" action="/jobs/{{ j.id }}/cancel" style="margin-top:10px"><button>Cancel</button></form>
+</div>
+{% endif %}
+</div>
 <p>Status: <strong class="{{ 'bad' if j.status == 'failed' else '' }}">{{ j.status }}</strong>
-  · queued {{ fmt_time(j.created) }}{% if j.started %} · started {{ fmt_time(j.started) }}{% endif %}{% if j.finished %} · finished {{ fmt_time(j.finished) }}{% endif %}</p>
-{% if j.message %}<p>{{ j.message }}</p>{% endif %}
+  · queued {{ fmt_time(j.created) }}{% if j.started %} · started {{ fmt_time(j.started) }}{% endif %}{% if j.finished %} · finished {{ fmt_time(j.finished) }}{% endif %}{% if j.finished and j.started %} · took {{ fmt_dur(j.finished - j.started) }}{% endif %}</p>
+{% if j.message and j.status not in ('running', 'queued') %}<p class="{{ 'bad' if j.status == 'failed' else '' }}">{{ j.message }}</p>{% endif %}
 <h2>Result</h2>
 <pre>{{ result|tojson(indent=2) }}</pre>
 <h2>Parameters</h2>

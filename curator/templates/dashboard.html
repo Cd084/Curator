@@ -11,16 +11,13 @@
 </div>
 
 <h2>Activity</h2>
-<div id="jobs">
+{% from "_jobs.html" import job_rows %}
+<div data-live="active" data-ids="{{ running_ids }}">
 {% if active %}
 <div class="tablewrap"><table>
-  <tr><th>Job</th><th>Status</th><th style="width:30%">Progress</th></tr>
-  {% for j in active %}
-  <tr data-job="{{ j.id }}"><td><a href="/jobs/{{ j.id }}">{{ j.title }}</a></td><td>{{ j.status }}</td>
-    <td>{% if j.status == 'running' %}<div class="bar"><div style="width:{{ (j.progress * 100)|round }}%"></div></div><div class="muted small msg">{{ j.message }}</div>{% endif %}</td></tr>
-  {% endfor %}
+  {{ job_rows(active) }}
 </table></div>
-{% if queued_total > 30 %}<p class="muted small">{{ queued_total }} jobs queued in total.</p>{% endif %}
+{% if queued_total > 10 %}<p class="muted small"><span data-f="queued-total">{{ queued_total }}</span> jobs queued in total. <a href="/jobs">See all</a></p>{% endif %}
 {% else %}<p class="muted">Nothing running. Drop music or audiobooks into the inboxes and they'll be picked up within a few minutes.</p>{% endif %}
 </div>
 
@@ -61,28 +58,4 @@
   {% endfor %}
 </table></div>
 {% else %}<p class="muted">No events yet.</p>{% endif %}
-{% endblock %}
-{% block scripts %}
-<script>
-// Update progress in place; reload when jobs start or finish.
-const shape = jobs => jobs.map(j => j.id + j.status).join();
-let last = null;
-setInterval(async () => {
-  try {
-    const r = await fetch('/api/status');
-    if (!r.ok) return;
-    const d = await r.json();
-    const s = shape(d.jobs);
-    if (last !== null && s !== last) { location.reload(); return; }
-    last = s;
-    for (const j of d.jobs) {
-      const row = document.querySelector(`tr[data-job="${j.id}"]`);
-      if (!row) continue;
-      const bar = row.querySelector('.bar > div'), msg = row.querySelector('.msg');
-      if (bar) bar.style.width = Math.round(j.progress * 100) + '%';
-      if (msg) msg.textContent = j.message;
-    }
-  } catch (e) {}
-}, 3000);
-</script>
 {% endblock %}

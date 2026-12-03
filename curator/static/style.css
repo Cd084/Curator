@@ -57,6 +57,12 @@ label.block { margin: 8px 0; }
 .ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); }
 .bar { height: 6px; background: var(--chip); border-radius: 3px; overflow: hidden; min-width: 80px; }
 .bar > div { height: 100%; background: var(--accent); }
+.spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--chip); border-top-color: var(--accent);
+  animation: spin 0.9s linear infinite; flex: none; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation-duration: 3s; } }
+tr.stale [data-f="beat"], .stale [data-f="beat"] { color: var(--warn); }
+button.small { padding: 3px 9px; font-size: 13px; }
 .cands { display: grid; gap: 12px; }
 .cand { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; display: flex; gap: 14px; }
 .cand.best { border-color: var(--accent); }

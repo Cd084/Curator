@@ -97,25 +97,31 @@ def manual_meta(m: dict) -> dict:
 
 def process(unit: dict, mode: str, drop: str, ctx=None, asin: str = "", review_id: int | None = None,
             manual: dict | None = None) -> dict:
+    step = (lambda m, f=None: ctx.step(m, f)) if ctx else (lambda m, f=None: None)
+    step(f"Reading {len(unit['files'])} audio file(s)", 0.01)
     infos = _infos(unit)
     if not infos:
         raise RuntimeError("no playable audio files")
     minutes = sum(i.duration for i in infos) / 60
     h = identify.hints(unit, infos, _base(mode))
-    if ctx:
-        ctx.progress(0.02, "Identifying", force=True)
     if manual:
         chosen = None
     elif asin:
+        step(f"Fetching Audible book {asin}", 0.02)
         b = audible.book(asin)
         if not b:
             raise ValueError(f"Audible has no book {asin}")
         chosen = b
     else:
+        from .. import llm
+        step("Reading folder and file names" + (" (local AI)" if llm.enabled() else ""), 0.02)
         guess = identify.parse(h)
+        step(f"Audible lookup: '{guess.get('title', '')}' by {guess.get('author') or '?'}", 0.03)
         cands = identify.candidates(guess, minutes, h.get("asin", ""))
+        step(f"Comparing {len(cands)} Audible result(s)", 0.04)
         chosen, reason = identify.decide(cands, cfg.book_auto_score, guess.get("author", ""))
         if chosen is None:
+            step(f"Sent to review: {reason}", 1.0)
             rid = _review(unit, mode, h, guess, cands, reason, drop)
             return {"review": rid, "reason": reason}
 
@@ -124,6 +130,7 @@ def process(unit: dict, mode: str, drop: str, ctx=None, asin: str = "", review_i
         if meta["author_image"] or meta["author_bio"]:
             db.put(f"author_override:{meta['author']}", {"image": meta["author_image"], "bio": meta["author_bio"]})
     else:
+        step(f"Audible match: {chosen.get('title')} ({chosen.get('asin')}), fetching details", 0.04)
         meta = _meta_from(chosen, "" if asin else guess.get("title", ""))
     ratio = (min(minutes, meta["runtime_min"]) / max(minutes, meta["runtime_min"])) if meta["runtime_min"] else 1
     if ratio < 0.9:
@@ -131,6 +138,7 @@ def process(unit: dict, mode: str, drop: str, ctx=None, asin: str = "", review_i
         # narrator may be wrong, so use what the files say instead.
         meta["narrator"] = infos[0].tags.get("composer", "") if infos else ""
     plan = build.encode_plan(infos)
+    step("Checking for a copy already in the library", 0.045)
     old = _existing(meta)
     if old:
         new_br = plan["src_kbps"] * 1000 if plan["copy"] else plan["kbps"] * 1000
@@ -142,8 +150,7 @@ def process(unit: dict, mode: str, drop: str, ctx=None, asin: str = "", review_i
             db.event("books", f"Skipped duplicate: {meta['author']} - {meta['title']}")
             return {"duplicate_of": old["path"]}
 
-    if ctx:
-        ctx.progress(0.05, f"Building {meta['title']}", force=True)
+    step("Downloading cover art", 0.046)
     meta["cover_bytes"] = build.fetch_cover(meta["cover"])
     if not meta["cover_bytes"]:
         c = probe.cover_file(unit["path"] if os.path.isdir(unit["path"]) else os.path.dirname(unit["path"]))
@@ -151,11 +158,15 @@ def process(unit: dict, mode: str, drop: str, ctx=None, asin: str = "", review_i
             meta["cover_bytes"] = open(c, "rb").read()
     if not meta["cover_bytes"]:
         meta["cover_bytes"] = probe.embedded_cover(infos[0].path)
+    step("Fetching chapter list", 0.048)
     chapters = build.choose_chapters(infos, audible.chapters(meta["asin"]) if meta["asin"] else None)
 
-    def prog(f):
+    def prog(f, msg=None):
         if ctx:
-            ctx.progress(0.05 + 0.9 * f, f"Building {meta['title']} ({round(f * 100)}%)")
+            if msg and "%" not in msg:
+                ctx.step(msg, 0.05 + 0.9 * f)  # a new stage: show it now
+            else:
+                ctx.progress(0.05 + 0.9 * f, msg)
 
     if old:  # the new copy is better: move the old one aside first
         quarantine.hold("books", old["path"], "replaced by a better copy", winner=unit["path"])
@@ -166,6 +177,8 @@ def process(unit: dict, mode: str, drop: str, ctx=None, asin: str = "", review_i
     db.run("INSERT INTO books(asin,title,author,author_asin,narrator,series,path,source_path,bitrate,duration,created) "
            "VALUES(?,?,?,?,?,?,?,?,?,?,?)", meta["asin"], meta["title"], meta["author"], meta["author_asin"],
            meta["narrator"], meta["series"], final, unit["path"], out.bitrate, out.duration, time.time())
+    if mode != "legacy":
+        step("Moving the source files to quarantine", 0.97)
     _done_source(unit, mode, "source of a built audiobook", final)
     _close_review(review_id)
     db.event("books", f"Added {meta['author']} - {meta['title']}" + (" (replaced a worse copy)" if old else ""))

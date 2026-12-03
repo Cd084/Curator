@@ -211,8 +211,17 @@ def pre_dedupe(drop: str) -> int:
     return n
 
 
+def _status(ctx):
+    hooks = _hooks()
+    if hooks is not None:
+        hooks.STATUS = (lambda m: ctx.step(m)) if ctx else None
+
+
 def import_drop(drop: str, ctx=None) -> dict:
     lib = beetsenv.setup()
+    _status(ctx)
+    if ctx:
+        ctx.step("Checking the drop for duplicate files")
     if os.path.isdir(drop):
         n = pre_dedupe(drop)
         if n:
@@ -223,6 +232,8 @@ def import_drop(drop: str, ctx=None) -> dict:
         ctx.progress(0.05, "Matching against MusicBrainz", force=True)
     s = CuratorSession(lib, [drop], drop)
     s.run()
+    if ctx:
+        ctx.step("Checking the library for duplicates of what was imported")
     folders = _post_import(lib)
     status = finish_drop(drop)
     db.event("music", f"Imported {s.applied} album(s) from {os.path.basename(drop)}"
@@ -240,6 +251,7 @@ def apply_review(review_id: int, action: str, mbid: str = "", ctx=None) -> dict:
         db.run("UPDATE reviews SET status='dismissed', updated=? WHERE id=?", time.time(), review_id)
         raise ValueError("the files are no longer in the inbox")
     lib = beetsenv.setup()
+    _status(ctx)
     beetsenv.set_search_ids([mbid] if action == "apply" else [])
     # autotag stays on even for "as-is": only then does beets ask
     # choose_match, which is what limits the import to this one album.

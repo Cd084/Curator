@@ -68,6 +68,9 @@ def conn() -> sqlite3.Connection:
 
 def init() -> None:
     conn().executescript(SCHEMA)
+    cols = {r["name"] for r in conn().execute("PRAGMA table_info(jobs)")}
+    if "beat" not in cols:
+        conn().execute("ALTER TABLE jobs ADD COLUMN beat REAL")
 
 
 @contextmanager
