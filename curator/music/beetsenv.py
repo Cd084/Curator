@@ -39,7 +39,11 @@ def beets_config() -> dict:
         "paths": {"default": PATH_FORMAT, "comp": PATH_FORMAT, "singleton": "$artist/$title"},
         "import": {
             "write": True, "copy": False, "move": True, "resume": False, "incremental": False,
-            "quiet": True, "timid": False, "duplicate_action": "keep", "group_albums": True,
+            # One folder = one album (CD1/CD2 subfolders are joined). Splitting
+            # folders by artist+album tags broke compilations without an album
+            # artist into one "album" per artist; mixed folders of singles are
+            # handled track by track instead (tracks.py).
+            "quiet": True, "timid": False, "duplicate_action": "keep", "group_albums": False,
             "log": os.path.join(data, "import.log"), "languages": ["en"], "detail": False,
         },
         "match": {
