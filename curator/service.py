@@ -249,7 +249,7 @@ def h_purge(ctx, p):
 
 def _gather_loose_music(inbox: str) -> None:
     """Loose files in the music inbox root go into a dated folder so each
-    drop is a folder (beets then splits it by album tags)."""
+    drop is a folder (a mix of singles is then matched track by track)."""
     from .music.beetsenv import is_audio
     loose = [f for f in os.listdir(inbox) if os.path.isfile(os.path.join(inbox, f)) and is_audio(f)
              and time.time() - os.path.getmtime(os.path.join(inbox, f)) > cfg.settle_seconds]

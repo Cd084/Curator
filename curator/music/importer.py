@@ -108,7 +108,10 @@ class CuratorSession(ImportSession):
             "current": {"artist": src.artist, "album": src.name, "files": len(paths)},
             "candidates": [_candidate(m, i < 3) for i, m in enumerate(cands[:8])],
         }
-        title = f"{src.artist or 'Unknown artist'} - {src.name or os.path.basename(self.drop)}"
+        artist = src.artist or "Unknown artist"
+        if len({i.albumartist or i.artist for i in task.items}) > 1:
+            artist = "Various Artists"
+        title = f"{artist} - {src.name or os.path.basename(self.drop)}"
         from .tracks import group_is_loose
         if group_is_loose(len(paths), data["candidates"][0]["score"] if data["candidates"] else None):
             self.loose.append({"paths": paths, "title": title, "reason": reason, "data": data})
