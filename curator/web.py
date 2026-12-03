@@ -130,8 +130,8 @@ def active_jobs(queued_limit: int = 50) -> tuple[list[dict], int]:
     """Running jobs plus the first queued ones, with how many wait ahead."""
     running = [dict(r) for r in db.q("SELECT id, kind, lane, title, status, progress, message, created, started, beat "
                                      "FROM jobs WHERE status='running' ORDER BY id")]
-    queued_rows = db.q("SELECT id, kind, lane, title, status, progress, message, created, started, beat "
-                       "FROM jobs WHERE status='queued' ORDER BY id")
+    queued_rows = db.q("SELECT id, kind, lane, title, status, progress, message, created, started, beat, priority "
+                       "FROM jobs WHERE status='queued' ORDER BY lane, COALESCE(priority,0) DESC, id")
     seen: dict[str, int] = {}
     queued = []
     for r in queued_rows:
@@ -140,6 +140,7 @@ def active_jobs(queued_limit: int = 50) -> tuple[list[dict], int]:
         seen[d["lane"]] = d["ahead"] + 1
         if len(queued) < queued_limit:
             queued.append(d)
+    queued.sort(key=lambda d: (-(d.get("priority") or 0), d["id"]))
     return running + queued, len(queued_rows)
 
 
@@ -168,14 +169,29 @@ def review_list():
     return render_template("review_list.html", rows=rows, kind=kind, working=working, running_ids=running)
 
 
-def _review_jobs() -> set[int]:
-    out = set()
-    for r in db.q("SELECT params FROM jobs WHERE status IN ('queued','running') AND kind IN "
-                  "('music_review','book_one','book_research','music_lookup','music_search')"):
+def _review_jobs() -> dict[int, dict]:
+    """review id -> the job working on it (queued or running)."""
+    out: dict[int, dict] = {}
+    for r in db.q("SELECT * FROM jobs WHERE status IN ('queued','running') AND kind IN "
+                  "('music_review','book_one','book_research','music_lookup','music_search') ORDER BY id"):
         rid = db.jload(r["params"]).get("review_id")
         if rid:
-            out.add(rid)
+            out[rid] = dict(r)
     return out
+
+
+def _waiting_on(job: dict | None) -> dict | None:
+    if not job:
+        return None
+    info = {"id": job["id"], "title": job["title"], "status": job["status"], "message": job["message"] or ""}
+    if job["status"] == "queued":
+        ahead = db.one("SELECT COUNT(*) n FROM jobs WHERE lane=? AND status='queued' AND "
+                       "(COALESCE(priority,0) > ? OR (COALESCE(priority,0) = ? AND id < ?))",
+                       job["lane"], job["priority"] or 0, job["priority"] or 0, job["id"])["n"]
+        running = db.one("SELECT title, message FROM jobs WHERE lane=? AND status='running' LIMIT 1", job["lane"])
+        info["ahead"] = ahead
+        info["after"] = dict(running) if running else None
+    return info
 
 
 @app.route("/review/<int:rid>")
@@ -186,7 +202,9 @@ def review(rid):
     data = db.jload(r["data"])
     nxt = db.one("SELECT id FROM reviews WHERE status='pending' AND kind=? AND id>? ORDER BY id LIMIT 1", r["kind"], rid)
     tpl = "review_music.html" if r["kind"] == "music" else "review_book.html"
-    return render_template(tpl, r=r, d=data, busy=rid in _review_jobs(), next_id=nxt["id"] if nxt else None)
+    waiting = _waiting_on(_review_jobs().get(rid))
+    return render_template(tpl, r=r, d=data, busy=bool(waiting), waiting=waiting, next_id=nxt["id"] if nxt else None,
+                           running_ids=",".join(str(x["id"]) for x in db.q("SELECT id FROM jobs WHERE status='running'")))
 
 
 def _mbid(s: str) -> str:
@@ -202,17 +220,18 @@ def review_music(rid):
     action = request.form["action"]
     if action == "lookup":
         jobs.submit("music_lookup", f"Look up release for: {r['title']}",
-                    {"review_id": rid, "mbid": _mbid(request.form["mbid"])})
+                    {"review_id": rid, "mbid": _mbid(request.form["mbid"])}, priority=jobs.PRIORITY_USER)
         return redirect(url_for("review", rid=rid))
     if action == "search":
         jobs.submit("music_search", f"Search MusicBrainz: {request.form.get('artist', '')} - {request.form.get('album', '')}",
                     {"review_id": rid, "artist": request.form.get("artist", "").strip(),
-                     "album": request.form.get("album", "").strip()}, dedupe=False)
+                     "album": request.form.get("album", "").strip()}, dedupe=False, priority=jobs.PRIORITY_USER)
         return redirect(url_for("review", rid=rid))
     if action == "dismiss":
         return _dismiss(rid)
     mbid = _mbid(request.form.get("mbid", ""))
-    jobs.submit("music_review", f"Import reviewed: {r['title']}", {"review_id": rid, "action": action, "mbid": mbid})
+    jobs.submit("music_review", f"Import reviewed: {r['title']}", {"review_id": rid, "action": action, "mbid": mbid},
+                priority=jobs.PRIORITY_USER)
     return _next(r)
 
 
@@ -229,7 +248,8 @@ def review_book(rid):
         if not any(fields.values()):
             return redirect(url_for("review", rid=rid))
         label = ", ".join(v for v in fields.values() if v)
-        jobs.submit("book_research", f"Search Audible: {label}"[:120], {"review_id": rid, **fields}, dedupe=False)
+        jobs.submit("book_research", f"Search Audible: {label}"[:120], {"review_id": rid, **fields}, dedupe=False,
+                    priority=jobs.PRIORITY_USER)
         return redirect(url_for("review", rid=rid))
     if action == "dismiss":
         return _dismiss(rid)
@@ -247,13 +267,14 @@ def review_book(rid):
             return redirect(url_for("review", rid=rid) + "#manual")
         jobs.submit("book_one", f"Build book from your details: {manual['author']} - {manual['title']}",
                     {"unit": data["unit"], "mode": data["mode"], "drop": r["drop_path"], "manual": manual,
-                     "review_id": rid})
+                     "review_id": rid}, priority=jobs.PRIORITY_USER)
         return _next(r)
     asin = request.form.get("asin", "").strip().upper()
     if not asin:
         abort(400)
     jobs.submit("book_one", f"Build reviewed book: {r['title']}",
-                {"unit": data["unit"], "mode": data["mode"], "drop": r["drop_path"], "asin": asin, "review_id": rid})
+                {"unit": data["unit"], "mode": data["mode"], "drop": r["drop_path"], "asin": asin, "review_id": rid},
+                priority=jobs.PRIORITY_USER)
     return _next(r)
 
 

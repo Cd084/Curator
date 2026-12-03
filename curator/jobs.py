@@ -17,7 +17,8 @@ from .config import cfg
 log = logging.getLogger("curator.jobs")
 
 HANDLERS: dict[str, tuple[str, Callable[["Ctx", dict], Any]]] = {}
-_wake = {"music": threading.Event(), "books": threading.Event()}
+_wake = {"music": threading.Event(), "books": threading.Event(), "quick": threading.Event()}
+PRIORITY_USER = 10  # things you clicked on run before background work
 
 
 class Cancelled(Exception):
@@ -59,16 +60,19 @@ def handler(kind: str, lane: str):
     return deco
 
 
-def submit(kind: str, title: str, params: dict | None = None, dedupe: bool = True) -> int:
-    """Queue a job. With dedupe, an identical queued/running job is reused."""
+def submit(kind: str, title: str, params: dict | None = None, dedupe: bool = True, priority: int = 0) -> int:
+    """Queue a job. With dedupe, an identical queued/running job is reused
+    (and raised to the given priority)."""
     lane = HANDLERS[kind][0]
     p = db.jdump(params or {})
     if dedupe:
         r = db.one("SELECT id FROM jobs WHERE kind=? AND params=? AND status IN ('queued','running')", kind, p)
         if r:
+            if priority:
+                db.run("UPDATE jobs SET priority=MAX(COALESCE(priority,0),?) WHERE id=?", priority, r["id"])
             return r["id"]
-    jid = db.run("INSERT INTO jobs(kind,lane,title,params,created) VALUES(?,?,?,?,?)",
-                 kind, lane, title, p, time.time())
+    jid = db.run("INSERT INTO jobs(kind,lane,title,params,created,priority) VALUES(?,?,?,?,?,?)",
+                 kind, lane, title, p, time.time(), priority)
     _wake[lane].set()
     return jid
 
@@ -80,7 +84,7 @@ def cancel(job_id: int) -> None:
 
 def _claim(lane: str) -> Any:
     with db.tx() as c:
-        r = c.execute("SELECT * FROM jobs WHERE lane=? AND status='queued' ORDER BY id LIMIT 1", (lane,)).fetchone()
+        r = c.execute("SELECT * FROM jobs WHERE lane=? AND status='queued' ORDER BY COALESCE(priority,0) DESC, id LIMIT 1", (lane,)).fetchone()
         if not r:
             return None
         c.execute("UPDATE jobs SET status='running', started=?, beat=?, message='Starting' WHERE id=?",
@@ -134,7 +138,7 @@ def start_workers() -> None:
     # Anything left 'running' was interrupted by a restart.
     db.run("UPDATE jobs SET status='failed', message='interrupted by restart', finished=? WHERE status='running'",
            time.time())
-    lanes = ["music"] + ["books"] * max(1, cfg.book_workers)
+    lanes = ["music", "quick"] + ["books"] * max(1, cfg.book_workers)
     for i, lane in enumerate(lanes):
         threading.Thread(target=_worker, args=(lane,), name=f"worker-{lane}-{i}", daemon=True).start()
 

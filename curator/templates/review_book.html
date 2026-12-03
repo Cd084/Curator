@@ -5,7 +5,18 @@
 <p class="muted">{{ r.reason }} · {{ d.hints.file_count }} file(s), {{ (d.hints.minutes // 60)|int }} h {{ d.hints.minutes % 60 }} min ·
   {% if d.mode == 'legacy' %}<span class="chip">from old library</span>{% else %}<span class="chip">inbox</span>{% endif %}</p>
 <p class="path">{{ d.unit.path }}</p>
-{% if busy %}<p class="flash">Curator is working on this one. Reload in a moment.</p>{% endif %}
+{% if waiting %}
+<div class="flash" data-live="active" data-ids="{{ running_ids }}">
+  {% if waiting.status == 'running' %}<span class="spin" style="display:inline-block;vertical-align:-2px"></span>
+    <strong>Working on it:</strong> <a href="/jobs/{{ waiting.id }}">{{ waiting.title }}</a> — {{ waiting.message or 'starting' }}
+  {% else %}
+    <strong>Queued:</strong> <a href="/jobs/{{ waiting.id }}">{{ waiting.title }}</a>.
+    {% if waiting.after %}It starts when the current job finishes ({{ waiting.after.title }}{% if waiting.after.message %}: {{ waiting.after.message }}{% endif %}){% if waiting.ahead %}, after {{ waiting.ahead }} other job(s) you asked for{% endif %}.{% else %}Starting now.{% endif %}
+  {% endif %}
+  This page updates by itself; the buttons come back when it's done.
+  <form class="inline" method="post" action="/jobs/{{ waiting.id }}/cancel"><button class="small">Cancel</button></form>
+</div>
+{% endif %}
 
 <details><summary>What Curator read from the files{% if d.guess.source %} ({{ d.guess.source }}){% endif %}</summary>
 <div class="tablewrap"><table class="small">

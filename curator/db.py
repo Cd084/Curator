@@ -71,6 +71,14 @@ def init() -> None:
     cols = {r["name"] for r in conn().execute("PRAGMA table_info(jobs)")}
     if "beat" not in cols:
         conn().execute("ALTER TABLE jobs ADD COLUMN beat REAL")
+    if "priority" not in cols:
+        conn().execute("ALTER TABLE jobs ADD COLUMN priority INTEGER DEFAULT 0")
+    # Review actions queued before priorities existed: move them to the front,
+    # and searches to the quick lane.
+    conn().execute("UPDATE jobs SET priority=10 WHERE status='queued' AND COALESCE(priority,0)=0 AND "
+                   "kind IN ('music_review','book_one','book_research','music_lookup','music_search') "
+                   "AND params LIKE '%review_id%'")
+    conn().execute("UPDATE jobs SET lane='quick' WHERE status='queued' AND kind='book_research'")
 
 
 @contextmanager

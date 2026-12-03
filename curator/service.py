@@ -156,7 +156,7 @@ def h_book_one(ctx, p):
     return res
 
 
-@handler("book_research", "books")
+@handler("book_research", "quick")
 def h_book_research(ctx, p):
     """New Audible search for a review with what the user typed: any of
     title, author, narrator, publisher, series, keywords."""

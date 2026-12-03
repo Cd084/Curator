@@ -12,7 +12,7 @@
   <tr><th>What</th><th>Why it needs you</th><th class="hide-sm">Waiting</th></tr>
   {% for r in rows %}
   <tr><td><span class="chip">{{ r.kind }}</span> <a href="/review/{{ r.id }}">{{ r.title }}</a>
-      {% if r.id in working %}<span class="chip">working…</span>{% endif %}</td>
+      {% if r.id in working %}<span class="chip">{{ 'working…' if working[r.id].status == 'running' else 'queued' }}</span>{% endif %}</td>
     <td class="small">{{ r.reason }}</td><td class="hide-sm muted small">{{ fmt_ago(r.created) }}</td></tr>
   {% endfor %}
 </table></div>

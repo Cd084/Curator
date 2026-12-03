@@ -90,3 +90,13 @@ def test_book_search_and_manual_actions_queue_jobs():
     j = db.one("SELECT * FROM jobs WHERE kind='book_one' ORDER BY id DESC")
     p = db.jload(j["params"])
     assert p["manual"]["title"] == "Y" and p["mode"] == "legacy"
+
+
+def test_clicked_jobs_jump_the_queue():
+    from curator import jobs
+    db.run("DELETE FROM jobs")
+    for i in range(3):
+        jobs.submit("book_one", f"bg {i}", {"bg": i})
+    mine = jobs.submit("book_one", "from review", {"review_id": 1}, priority=jobs.PRIORITY_USER)
+    assert jobs._claim("books")["id"] == mine
+    assert jobs.HANDLERS["book_research"][0] == "quick"
