@@ -147,3 +147,11 @@ def test_books_genres_button_queues_job():
     assert c.post("/books/genres").status_code == 302
     assert db.one("SELECT 1 FROM jobs WHERE kind='books_genres' AND status='queued'")
     assert b"/books/genres" in c.get("/books").data
+
+
+def test_version_shown_and_served():
+    from curator import __version__
+    c = client()
+    assert f"v{__version__} (dev)".encode() in c.get("/books").data
+    assert b'id="about"' in c.get("/settings").data
+    assert c.get("/api/version").get_json()["version"] == __version__

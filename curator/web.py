@@ -11,7 +11,7 @@ import time
 
 from flask import Flask, abort, jsonify, redirect, render_template, request, session, url_for
 
-from . import __version__, db, jobs, quarantine
+from . import BUILT, COMMIT, __version__, db, jobs, quarantine, version_label
 from .config import cfg
 from .plex import Plex
 
@@ -65,6 +65,11 @@ def logout():
     return redirect(url_for("login"))
 
 
+@app.route("/api/version")
+def api_version():
+    return jsonify(version=__version__, commit=COMMIT, built=BUILT)
+
+
 @app.route("/healthz")
 def healthz():
     return "ok"
@@ -73,7 +78,8 @@ def healthz():
 @app.context_processor
 def _globals():
     counts = {r["kind"]: r["n"] for r in db.q("SELECT kind, COUNT(*) n FROM reviews WHERE status='pending' GROUP BY kind")}
-    return {"version": __version__, "review_counts": counts, "auth": bool(cfg.admin_password),
+    return {"version": version_label(), "asset_v": COMMIT or __version__, "commit": COMMIT, "built": BUILT,
+            "review_counts": counts, "auth": bool(cfg.admin_password),
             "fmt_time": _fmt_time, "fmt_ago": _fmt_ago, "fmt_dur": _fmt_dur}
 
 
@@ -148,7 +154,7 @@ def active_jobs(queued_limit: int = 50) -> tuple[list[dict], int]:
 def api_status():
     jobs_, queued_total = active_jobs()
     counts = {r["kind"]: r["n"] for r in db.q("SELECT kind, COUNT(*) n FROM reviews WHERE status='pending' GROUP BY kind")}
-    return jsonify(now=time.time(), jobs=jobs_, queued=queued_total, reviews=counts)
+    return jsonify(now=time.time(), version=__version__, commit=COMMIT, jobs=jobs_, queued=queued_total, reviews=counts)
 
 
 @app.post("/drops/retry")

@@ -7,6 +7,9 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY curator ./curator
+ARG CURATOR_COMMIT=""
+ARG CURATOR_BUILT=""
+ENV CURATOR_COMMIT=$CURATOR_COMMIT CURATOR_BUILT=$CURATOR_BUILT
 RUN mkdir -p /data && chmod 777 /data
 VOLUME /data
 EXPOSE 8585

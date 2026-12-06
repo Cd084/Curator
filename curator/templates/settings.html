@@ -51,5 +51,13 @@
   <tr><td>Old audiobook library</td><td class="path">{{ cfg.books_legacy or '—' }}</td></tr>
   <tr><td>Audible region</td><td>{{ cfg.audible_region }}</td></tr>
 </table></div>
-<p class="muted small">Paths come from the container's environment. Curator {{ version }}.</p>
+<p class="muted small">Paths come from the container's environment.</p>
+
+<h2 id="about">About</h2>
+<div class="tablewrap"><table>
+  <tr><td>Version</td><td>{{ version.split(' ')[0] }}</td></tr>
+  <tr><td>Build</td><td>{% if commit %}<a href="https://github.com/Cd084/Curator/commit/{{ commit }}" target="_blank" rel="noopener">{{ commit }}</a>{% else %}dev (run from source){% endif %}</td></tr>
+  {% if built %}<tr><td>Built</td><td>{{ built[:16]|replace('T', ' ') }}</td></tr>{% endif %}
+  <tr><td>Source</td><td><a href="https://github.com/Cd084/Curator" target="_blank" rel="noopener">github.com/Cd084/Curator</a></td></tr>
+</table></div>
 {% endblock %}

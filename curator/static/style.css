@@ -18,6 +18,7 @@ a:hover { text-decoration: underline; }
 header { background: var(--panel); border-bottom: 1px solid var(--line); }
 header .in { max-width: 1200px; margin: 0 auto; padding: 10px 16px; display: flex; gap: 18px; align-items: center; flex-wrap: wrap; }
 header .brand { font-weight: 700; font-size: 18px; color: var(--text); letter-spacing: .2px; }
+header .ver { font-size: 12px; color: var(--muted); margin-left: -12px; font-variant-numeric: tabular-nums; }
 header nav { display: flex; gap: 14px; flex-wrap: wrap; }
 header nav a { color: var(--muted); }
 header nav a.on { color: var(--text); font-weight: 600; }

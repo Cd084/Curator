@@ -34,3 +34,6 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            CURATOR_COMMIT=${{ github.sha }}
+            CURATOR_BUILT=${{ github.event.head_commit.timestamp || github.event.repository.updated_at }}
