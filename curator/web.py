@@ -302,7 +302,7 @@ def review_book(rid):
     if action == "manual":
         from .books.pipeline import manual_meta
         keys = ("title", "author", "narrator", "series", "series_index", "year", "publisher", "summary",
-                "cover_url", "asin", "author_image", "author_bio")
+                "cover_url", "asin", "author_image", "author_bio", "genres")
         manual = {k: request.form.get(k, "").strip() for k in keys}
         try:
             manual_meta(manual)
@@ -414,6 +414,12 @@ def books():
 def books_migrate():
     jobs.submit("books_migrate", "Queue legacy audiobooks for migration", {"limit": request.form.get("limit", "")},
                 dedupe=False)
+    return redirect(url_for("jobs_page"))
+
+
+@app.post("/books/genres")
+def books_genres():
+    jobs.submit("books_genres", "Genres for every audiobook in the library")
     return redirect(url_for("jobs_page"))
 
 

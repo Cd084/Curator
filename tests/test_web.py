@@ -140,3 +140,10 @@ def test_current_tags():
     assert "Show current tags" in page and f"/review/{rid}/tags" in page
     html = c.get(f"/review/{rid}/tags").get_data(as_text=True)
     assert "01 Song.wav" in html and "0:01" in html and "no longer in the inbox" in html
+
+
+def test_books_genres_button_queues_job():
+    c = client()
+    assert c.post("/books/genres").status_code == 302
+    assert db.one("SELECT 1 FROM jobs WHERE kind='books_genres' AND status='queued'")
+    assert b"/books/genres" in c.get("/books").data

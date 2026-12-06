@@ -108,6 +108,20 @@ class Plex:
         r = self.s.put(f"{self.url}/library/sections/{section_key}/all", params=params, timeout=60)
         r.raise_for_status()
 
+    def set_tags(self, rating_key: str, type_: int, section_key: str, field: str, values: list[str]) -> None:
+        """Replace a tag list (field='genre', 'mood', ...) and lock it so a
+        refresh doesn't put Plex's own back."""
+        md = self.metadata(rating_key)
+        have = [t.get("tag", "") for t in md.get(field.capitalize(), [])]
+        params = {"type": type_, "id": rating_key, f"{field}.locked": 1}
+        for i, v in enumerate(values):
+            params[f"{field}[{i}].tag.tag"] = v
+        drop = [h for h in have if h not in values]
+        if drop:
+            params[f"{field}[].tag.tag-"] = ",".join(urllib.parse.quote(h) for h in drop)
+        r = self.s.put(f"{self.url}/library/sections/{section_key}/all", params=params, timeout=60)
+        r.raise_for_status()
+
     def create_music_library(self, name: str, location: str, audiobooks: bool = True) -> None:
         """A Music-type library set up for audiobooks: local tags win, track
         progress is remembered, and music-only extras are off."""

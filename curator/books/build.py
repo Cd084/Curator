@@ -189,6 +189,42 @@ def fetch_cover(url: str) -> bytes | None:
     return None
 
 
+BASE_GENRE = "Audiobook"
+
+
+def genre_list(genres: list[str] | None) -> list[str]:
+    """What goes in the genre tag: always "Audiobook" first, then the book's
+    broad genres (Audible's top level, e.g. "Science Fiction & Fantasy")."""
+    out = [BASE_GENRE]
+    for g in genres or []:
+        g = (g or "").strip()
+        if g and g.lower() not in {o.lower() for o in out}:
+            out.append(g)
+    return out
+
+
+def set_genres(path: str, genres: list[str] | None) -> bool:
+    """Rewrite only the genre tag of a built .m4b. False if it already matched."""
+    f = MP4(path)
+    if f.tags is None:
+        f.add_tags()
+    want = genre_list(genres)
+    if [str(g) for g in f.tags.get("©gen", [])] == want:
+        return False
+    f.tags["©gen"] = want
+    f.save()
+    return True
+
+
+def read_asin(path: str) -> str:
+    try:
+        t = MP4(path).tags or {}
+        v = (t.get("----:com.apple.iTunes:ASIN") or [b""])[0]
+        return bytes(v).decode("utf-8", "replace").strip()
+    except Exception:
+        return ""
+
+
 def tag(path: str, meta: dict) -> None:
     f = MP4(path)
     if f.tags is None:
@@ -200,7 +236,7 @@ def tag(path: str, meta: dict) -> None:
     t["aART"] = [meta["author"]]
     if meta.get("narrator"):
         t["©wrt"] = [meta["narrator"]]  # composer = narrator (Plex/Prologue/Audiobookshelf convention)
-    t["©gen"] = ["Audiobook"]
+    t["©gen"] = genre_list(meta.get("genres"))
     if meta.get("year"):
         t["©day"] = [str(meta["year"])]
     if meta.get("summary"):

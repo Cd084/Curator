@@ -230,6 +230,16 @@ def h_books_migrate(ctx, p):
     return {"found": len(units), "queued": queued}
 
 
+@handler("books_genres", "books")
+def h_books_genres(ctx, p):
+    """Fetch genres for the whole library, then push changed books to Plex."""
+    from .books import pipeline
+    res = pipeline.update_genres(ctx)
+    if db.one("SELECT 1 FROM books WHERE plex_done=0") and Plex().enabled:
+        jobs.submit("books_plex", "Plex metadata for audiobooks")
+    return res
+
+
 @handler("books_plex", "music")  # short; shares the music lane so book builds aren't held up
 def h_books_plex(ctx, p):
     from .books import pipeline

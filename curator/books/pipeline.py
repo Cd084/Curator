@@ -57,7 +57,7 @@ def _meta_from(c: dict, guess_title: str = "") -> dict:
         "series": series.get("name", ""), "series_index": series.get("position", ""),
         "year": year if year.isdigit() else "", "summary": full.get("summary", ""),
         "publisher": full.get("publisher", ""), "cover": full.get("cover", ""),
-        "runtime_min": full.get("runtime_min") or 0,
+        "runtime_min": full.get("runtime_min") or 0, "genres": full.get("genres") or [],
     }
 
 
@@ -74,6 +74,7 @@ def seed_from_candidate(c: dict, guess_title: str = "") -> dict:
         "series": series.get("name", ""), "series_index": series.get("position", ""),
         "year": year if year.isdigit() else "", "publisher": c.get("publisher", ""),
         "summary": c.get("summary", ""), "cover_url": c.get("cover", ""), "asin": c.get("asin", ""),
+        "genres": ", ".join(c.get("genres") or []),
     }
 
 
@@ -107,6 +108,7 @@ def manual_meta(m: dict) -> dict:
         "author_asin": None, "authors": [g("author")], "narrator": g("narrator"), "series": g("series"),
         "series_index": g("series_index"), "year": year if year.isdigit() else "", "summary": g("summary"),
         "publisher": g("publisher"), "cover": g("cover_url"), "runtime_min": 0,
+        "genres": [x.strip() for x in g("genres").split(",") if x.strip()],
         "author_image": g("author_image"), "author_bio": g("author_bio"), "manual": True,
     }
 
@@ -190,9 +192,10 @@ def process(unit: dict, mode: str, drop: str, ctx=None, asin: str = "", review_i
             db.run("DELETE FROM books WHERE id=?", old["id"])
     final = build.build(infos, meta, chapters, prog)
     out = probe.file_info(final)
-    db.run("INSERT INTO books(asin,title,author,author_asin,narrator,series,path,source_path,bitrate,duration,created) "
-           "VALUES(?,?,?,?,?,?,?,?,?,?,?)", meta["asin"], meta["title"], meta["author"], meta["author_asin"],
-           meta["narrator"], meta["series"], final, unit["path"], out.bitrate, out.duration, time.time())
+    db.run("INSERT INTO books(asin,title,author,author_asin,narrator,series,path,source_path,bitrate,duration,"
+           "genres,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", meta["asin"], meta["title"], meta["author"],
+           meta["author_asin"], meta["narrator"], meta["series"], final, unit["path"], out.bitrate, out.duration,
+           db.jdump(meta.get("genres") or []), time.time())
     if mode != "legacy":
         step("Moving the source files to quarantine", 0.97)
     _done_source(unit, mode, "source of a built audiobook", final)
@@ -244,8 +247,8 @@ def finish_drop(drop: str) -> None:
 
 
 def plex_pending(plex, ctx=None) -> dict:
-    """Refresh Plex for newly built books, then set author photo + bio and
-    the book summary."""
+    """Refresh Plex for newly built books, then set author photo + bio, the
+    book summary and its genres."""
     from .. import artistinfo
     rows = db.q("SELECT * FROM books WHERE plex_done=0")
     if not rows or not plex.enabled:
@@ -268,6 +271,10 @@ def plex_pending(plex, ctx=None) -> dict:
         summary = (bk or {}).get("summary") or _tag_summary(r["path"])
         if summary:
             plex.edit(album["ratingKey"], 9, sec["key"], summary=summary)
+        genres = db.jload(r["genres"], None)
+        if genres is None and bk:
+            genres = bk.get("genres") or []
+        plex.set_tags(album["ratingKey"], 9, sec["key"], "genre", build.genre_list(genres))
         if r["author"] not in authors_done:
             arts = [a for a in plex.find(sec["key"], 8, r["author"]) if a.get("title") == r["author"]]
             if arts:
@@ -283,6 +290,57 @@ def plex_pending(plex, ctx=None) -> dict:
         db.run("UPDATE books SET plex_done=1 WHERE id=?", r["id"])
         ok += 1
     return {"pending": len(rows), "updated": ok}
+
+
+def update_genres(ctx=None) -> dict:
+    """Fetch Audible's broad genres for every .m4b in the library and write
+    them into the file ("Audiobook" stays first). Books without an ASIN
+    (typed in by hand) keep what they have. Changed books get their Plex
+    metadata redone."""
+    from ..jobs import Cancelled
+    lib = os.path.abspath(cfg.books_library)
+    files = []
+    for root, _, names in os.walk(lib):
+        files += [os.path.join(root, n) for n in names if n.lower().endswith(".m4b")]
+    files.sort()
+    rows = {os.path.abspath(r["path"]): r for r in db.q("SELECT id, path, asin FROM books")}
+    stats = {"files": len(files), "updated": 0, "unchanged": 0, "no_asin": 0, "no_genres": 0, "errors": 0}
+    loose: set[str] = set()  # folders of books Curator has no record of
+    for n, path in enumerate(files):
+        if ctx:
+            ctx.progress(n / max(1, len(files)), f"Genres: {os.path.relpath(path, lib)}")
+        r = rows.get(os.path.abspath(path))
+        asin = (r["asin"] if r else "") or build.read_asin(path)
+        if not asin:
+            stats["no_asin"] += 1
+            continue
+        try:
+            bk = audible.book(asin)
+            genres = (bk or {}).get("genres") or []
+            if not genres:
+                stats["no_genres"] += 1
+                continue
+            changed = build.set_genres(path, genres)
+        except Cancelled:
+            raise
+        except Exception as e:
+            stats["errors"] += 1
+            db.event("books", f"Genres for {os.path.relpath(path, lib)}: {e}", "error")
+            continue
+        stats["updated" if changed else "unchanged"] += 1
+        if r:
+            db.run("UPDATE books SET genres=?" + (", plex_done=0" if changed else "") + " WHERE id=?",
+                   db.jdump(genres), r["id"])
+        elif changed:
+            loose.add(os.path.dirname(path))
+    stats["plex_folders"] = len(loose)
+    if loose:
+        from ..plex import Plex
+        if Plex().enabled:
+            Plex().refresh_folders(sorted(loose))
+    db.event("books", f"Genres: {stats['updated']} updated, {stats['unchanged']} already right, "
+                      f"{stats['no_asin']} without ASIN, {stats['no_genres']} with no Audible genres")
+    return stats
 
 
 def _only_empty_dirs(path: str) -> bool:

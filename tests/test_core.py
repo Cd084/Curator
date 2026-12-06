@@ -129,3 +129,59 @@ def test_loose_groups():
     assert tracks.group_is_loose(1, 90)
     assert tracks.group_is_loose(12, None) and tracks.group_is_loose(12, 60)
     assert not tracks.group_is_loose(12, 86)
+
+
+def _tiny_m4b(path):
+    """Smallest MP4 mutagen will tag: ftyp + moov(mvhd)."""
+    import struct
+
+    def box(kind, payload):
+        return struct.pack(">I", 8 + len(payload)) + kind + payload
+    mvhd = bytes(4) + struct.pack(">IIII", 0, 0, 1000, 0) + bytes(80)
+    with open(path, "wb") as f:
+        f.write(box(b"ftyp", b"M4B " + bytes(4) + b"M4B isom") + box(b"moov", box(b"mvhd", mvhd)))
+
+
+def test_genre_list_keeps_audiobook_first_and_dedupes():
+    assert build.genre_list(None) == ["Audiobook"]
+    assert build.genre_list(["Science Fiction & Fantasy", "audiobook", " ", "Science Fiction & Fantasy"]) == \
+        ["Audiobook", "Science Fiction & Fantasy"]
+
+
+def test_set_genres_only_writes_when_different():
+    from mutagen.mp4 import MP4
+    p = os.path.join(tempfile.mkdtemp(), "b.m4b")
+    _tiny_m4b(p)
+    build.tag(p, {"title": "T", "author": "A", "asin": "B0TESTTEST", "genres": ["Mystery"]})
+    assert MP4(p).tags["©gen"] == ["Audiobook", "Mystery"]
+    assert build.read_asin(p) == "B0TESTTEST"
+    assert build.set_genres(p, ["Mystery"]) is False
+    assert build.set_genres(p, ["History"]) is True
+    assert MP4(p).tags["©gen"] == ["Audiobook", "History"]
+
+
+def test_update_genres_scans_whole_library(monkeypatch):
+    from mutagen.mp4 import MP4
+    from curator import db
+    from curator.books import audible, pipeline
+    from curator.config import cfg
+    db.init()
+    lib = tempfile.mkdtemp()
+    monkeypatch.setattr(cfg, "books_library", lib)
+    monkeypatch.setattr(cfg, "plex_url", "")
+    paths = {}
+    for name, asin in (("known", "B0KNOWN000"), ("loose", "B0LOOSE000"), ("manual", "")):
+        os.makedirs(os.path.join(lib, "Author", name))
+        paths[name] = os.path.join(lib, "Author", name, f"{name}.m4b")
+        _tiny_m4b(paths[name])
+        build.tag(paths[name], {"title": name, "author": "Author", "asin": asin})
+    rid = db.run("INSERT INTO books(asin,title,author,path,plex_done,created) VALUES(?,?,?,?,1,1)",
+                 "B0KNOWN000", "known", "Author", paths["known"])
+    monkeypatch.setattr(audible, "book", lambda asin: {"genres": ["Thriller & Suspense"]})
+    res = pipeline.update_genres()
+    assert res["updated"] == 2 and res["no_asin"] == 1
+    assert MP4(paths["known"]).tags["©gen"] == ["Audiobook", "Thriller & Suspense"]
+    assert MP4(paths["manual"]).tags["©gen"] == ["Audiobook"]
+    row = db.one("SELECT genres, plex_done FROM books WHERE id=?", rid)
+    assert db.jload(row["genres"]) == ["Thriller & Suspense"] and row["plex_done"] == 0
+    assert pipeline.update_genres()["unchanged"] == 2

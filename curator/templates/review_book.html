@@ -97,6 +97,7 @@
     <label>Number in series<input type="text" name="series_index" value="{{ m.series_index or d.guess.series_index or '' }}"></label>
     <label>Year<input type="text" name="year" value="{{ m.year or (t.date or '')[:4] }}"></label>
     <label>Publisher<input type="text" name="publisher" value="{{ m.publisher or '' }}"></label>
+    <label>Genres <span class="muted small">(comma-separated; "Audiobook" is always added)</span><input type="text" name="genres" value="{{ m.genres or '' }}" placeholder="e.g. Science Fiction & Fantasy"></label>
     <label>ASIN or ISBN (optional)<input type="text" name="asin" value="{{ m.asin or '' }}"></label>
     <label>Cover image URL<input type="text" name="cover_url" value="{{ m.cover_url or '' }}" placeholder="empty = picture in the folder or inside the files"></label>
     <label>Author photo URL<input type="text" name="author_image" value="{{ m.author_image or '' }}" placeholder="empty = Open Library"></label>
