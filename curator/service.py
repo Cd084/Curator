@@ -230,6 +230,31 @@ def h_books_migrate(ctx, p):
     return {"found": len(units), "queued": queued}
 
 
+@handler("books_recheck", "books")
+def h_books_recheck(ctx, p):
+    """Re-measure the files of every pending book review. Where the length
+    was wrong (bad MP3 headers), run the book again: it either matches on
+    its own now or the review is refreshed with the right length."""
+    from .books import probe
+    rows = db.q("SELECT id, drop_path, data FROM reviews WHERE kind='book' AND status='pending'")
+    requeued = []
+    for n, r in enumerate(rows):
+        d = db.jload(r["data"])
+        ctx.progress(n / max(1, len(rows)), f"Measuring {os.path.basename(d['unit']['path'])}")
+        files = [f for f in d["unit"]["files"] if os.path.exists(f)]
+        if not files:
+            continue
+        minutes = round(sum(probe.file_info(f).duration for f in files) / 60)
+        was = d["hints"].get("minutes") or 0
+        if abs(minutes - was) > max(2, 0.05 * minutes):
+            jobs.submit("book_one", f"Re-check {os.path.basename(d['unit']['path'])} ({was} → {minutes} min)",
+                        {"unit": d["unit"], "mode": d["mode"], "drop": r["drop_path"], "review_id": r["id"]},
+                        priority=jobs.PRIORITY_USER)
+            requeued.append(r["id"])
+    db.event("books", f"Re-checked {len(rows)} pending book review(s): {len(requeued)} had the wrong length, re-run")
+    return {"reviews": len(rows), "requeued": len(requeued)}
+
+
 @handler("books_genres", "books")
 def h_books_genres(ctx, p):
     """Fetch genres for the whole library, then push changed books to Plex."""

@@ -185,3 +185,17 @@ def test_update_genres_scans_whole_library(monkeypatch):
     row = db.one("SELECT genres, plex_done FROM books WHERE id=?", rid)
     assert db.jload(row["genres"]) == ["Thriller & Suspense"] and row["plex_done"] == 0
     assert pipeline.update_genres()["unchanged"] == 2
+
+
+def test_mp3_with_lying_header_uses_ffprobe(monkeypatch):
+    from curator.books import probe
+    p = os.path.join(tempfile.mkdtemp(), "a.mp3")
+    with open(p, "wb") as fh:
+        fh.write(bytes(35_538_944))  # 74 min at 64 kb/s
+    calls = []
+    monkeypatch.setattr(probe, "ffprobe_duration", lambda path: calls.append(path) or 4438.4)
+    liar = SimpleNamespace(info=SimpleNamespace(length=174.0, bitrate=64000), tags=None)
+    assert probe._mp3_length(liar, p) == 4438.4
+    honest = SimpleNamespace(info=SimpleNamespace(length=4440.0, bitrate=64000), tags=SimpleNamespace(size=2000))
+    assert probe._mp3_length(honest, p) == 4440.0
+    assert calls == [p]  # ffprobe only for the liar

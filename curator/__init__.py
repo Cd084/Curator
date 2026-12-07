@@ -3,7 +3,7 @@ Docker build adds the commit and build date so any image can be traced."""
 
 import os
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 
 COMMIT = os.environ.get("CURATOR_COMMIT", "")[:7]   # set by the Docker build
 BUILT = os.environ.get("CURATOR_BUILT", "")         # ISO date of the build

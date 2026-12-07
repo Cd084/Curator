@@ -1,6 +1,7 @@
 import os
 import sys
 import tempfile
+from types import SimpleNamespace
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -155,3 +156,22 @@ def test_version_shown_and_served():
     assert f"v{__version__} (dev)".encode() in c.get("/books").data
     assert b'id="about"' in c.get("/settings").data
     assert c.get("/api/version").get_json()["version"] == __version__
+
+
+def test_books_recheck_requeues_only_wrong_lengths(monkeypatch, tmp_path):
+    from curator import jobs
+    from curator.books import probe
+    f = tmp_path / "1.mp3"
+    f.write_bytes(b"x")
+    ids = {}
+    for name, minutes in (("wrong", 20), ("right", 440)):
+        ids[name] = db.run("INSERT INTO reviews(kind,drop_path,title,reason,data,created,updated) "
+                           "VALUES('book','/legacy',?,'r',?,1,1)", name,
+                           db.jdump({"unit": {"path": f"/legacy/{name}", "files": [str(f)]}, "mode": "legacy",
+                                     "hints": {"minutes": minutes}, "guess": {}, "candidates": []}))
+    monkeypatch.setattr(probe, "file_info", lambda p: probe.FileInfo(p, duration=440 * 60))
+    ctx = SimpleNamespace(progress=lambda *a, **k: None)
+    before = db.one("SELECT COUNT(*) n FROM jobs WHERE kind='book_one'")["n"]
+    assert jobs.HANDLERS["books_recheck"][1](ctx, {})["requeued"] == 1
+    j = db.q("SELECT params FROM jobs WHERE kind='book_one'")[before:]
+    assert len(j) == 1 and db.jload(j[0]["params"])["review_id"] == ids["wrong"]

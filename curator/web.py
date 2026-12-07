@@ -423,6 +423,12 @@ def books_migrate():
     return redirect(url_for("jobs_page"))
 
 
+@app.post("/books/recheck")
+def books_recheck():
+    jobs.submit("books_recheck", "Re-check lengths of pending book reviews")
+    return redirect(url_for("jobs_page"))
+
+
 @app.post("/books/genres")
 def books_genres():
     jobs.submit("books_genres", "Genres for every audiobook in the library")

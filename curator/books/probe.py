@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import re
+import subprocess
 from dataclasses import dataclass, field
 
 import mutagen
+
+log = logging.getLogger("curator.books")
 
 AUDIO = {".mp3", ".m4b", ".m4a", ".mp4", ".aac", ".flac", ".ogg", ".opus", ".wma", ".wav"}
 DISC_DIR = re.compile(r"^(cd|disc|disk|part|teil|volume|vol)[\s._-]*\d+\b.*$", re.I)
@@ -94,6 +98,34 @@ class FileInfo:
     has_cover: bool = False
 
 
+def ffprobe_duration(path: str) -> float:
+    try:
+        out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path],
+                             capture_output=True, text=True, timeout=120).stdout.strip()
+        return float(out or 0)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return 0.0
+
+
+def _mp3_length(f, path: str) -> float:
+    """MP3 length from mutagen, unless it disagrees with size / bitrate.
+    Files split or joined by some tools keep a LAME/Xing header with the
+    frame count of a different (shorter) file, and mutagen trusts it: a
+    74 min file reads as 3 min. Then ask ffprobe."""
+    length = float(f.info.length or 0)
+    br = int(getattr(f.info, "bitrate", 0) or 0)
+    if not br:
+        return length
+    size = os.path.getsize(path) - int(getattr(f.tags, "size", 0) or 0)  # minus the ID3v2 block (cover art)
+    est = size * 8 / br
+    if est > 0 and abs(length - est) / est > 0.05:
+        real = ffprobe_duration(path)
+        if real > 0:
+            log.info("%s: header says %.0fs, file is %.0fs", path, length, real)
+            return real
+    return length
+
+
 def file_info(path: str) -> FileInfo:
     fi = FileInfo(path)
     try:
@@ -120,6 +152,7 @@ def file_info(path: str) -> FileInfo:
         fi.has_cover = bool(f.tags and f.tags.get("covr"))
     elif cname in ("MP3", "EasyMP3"):
         fi.codec = "mp3"
+        fi.duration = _mp3_length(f, path)
         fi.has_cover = bool(f.tags and any(k.startswith("APIC") for k in f.tags.keys()))
     else:
         fi.codec = cname.lower()

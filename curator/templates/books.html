@@ -16,6 +16,7 @@
 <div class="row" style="margin:14px 0">
   <form method="post" action="/books/plex" class="inline"><button>Update Plex metadata for new books</button></form>
   <form method="post" action="/books/plex" class="inline"><input type="hidden" name="all" value="1"><button>Redo Plex metadata for all books</button></form>
+  <form method="post" action="/books/recheck" class="inline" title="Re-measure the files of books waiting for review and re-run any whose length was read wrong."><button>Re-check pending reviews</button></form>
   <form method="post" action="/books/genres" class="inline" title="Fetch Audible's genres for every .m4b in the library, write them into the files and update Plex. Books typed in by hand (no ASIN) are left alone."><button>Scan &amp; update genres for the whole library</button></form>
 </div>
 {% if rows %}
