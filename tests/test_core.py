@@ -199,3 +199,30 @@ def test_mp3_with_lying_header_uses_ffprobe(monkeypatch):
     honest = SimpleNamespace(info=SimpleNamespace(length=4440.0, bitrate=64000), tags=SimpleNamespace(size=2000))
     assert probe._mp3_length(honest, p) == 4440.0
     assert calls == [p]  # ffprobe only for the liar
+
+
+def test_split_groups_by_album_tag_and_whole_book_names():
+    from curator.books import probe
+    d = tempfile.mkdtemp()
+    paths = []
+    for name, album in (("07. Hunters of Dune.m4b", "Hunters of Dune"), ("08. Sandworms of Dune.m4b", "Sandworms of Dune")):
+        p = os.path.join(d, name)
+        _tiny_m4b(p)
+        build.tag(p, {"title": album, "author": "A"})
+        paths.append(p)
+    groups = probe.split_groups(paths)
+    assert [g["label"] for g in groups] == ["Hunters of Dune", "Sandworms of Dune"]
+    # discs of one book are one book
+    discs = []
+    for n in (1, 2):
+        p = os.path.join(d, f"disc{n}.m4b")
+        _tiny_m4b(p)
+        build.tag(p, {"title": f"The Hobbit (Disc {n})", "author": "A"})
+        discs.append(p)
+    assert probe.split_groups(discs) == []
+    # untagged: whole-book files split by name, chapter-named MP3s don't
+    assert len(probe.split_groups(["/x/01 Hunters of Dune.m4b", "/x/02 Sandworms of Dune.m4b"])) == 2
+    assert probe.split_groups(["/x/01 The Arrival.mp3", "/x/02 Into the Woods.mp3", "/x/03 Home.mp3"]) == []
+    assert probe.split_groups(["/x/Book - Part 01.mp3", "/x/Book - Part 02.mp3"]) == []
+    two = probe.split_groups(["/x/Alpha - 1 of 2.mp3", "/x/Alpha - 2 of 2.mp3", "/x/Beta - 1 of 2.mp3", "/x/Beta - 2 of 2.mp3"])
+    assert [len(g["files"]) for g in two] == [2, 2]

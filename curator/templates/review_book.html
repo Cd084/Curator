@@ -27,6 +27,20 @@
 </table></div>
 </details>
 
+{% if d.split and d.split|length > 1 %}
+<div class="card" style="border-color:var(--accent)">
+  <strong>This looks like {{ d.split|length }} books in one folder</strong>
+  <ul class="small" style="margin:8px 0">
+    {% for g in d.split %}<li><strong>{{ g.label }}</strong> <span class="muted">· {{ g.files|length }} file(s): {{ g.files|map('basename')|join(', ')|truncate(140) }}</span></li>{% endfor %}
+  </ul>
+  <form method="post" action="/review/{{ r.id }}/book" class="inline">
+    <input type="hidden" name="action" value="split"><input type="hidden" name="how" value="detected">
+    <button class="primary" {{ 'disabled' if busy }}>Split into {{ d.split|length }} books</button>
+  </form>
+  <span class="muted small">Each one is then identified on Audible separately; any that aren't certain come back here.</span>
+</div>
+{% endif %}
+
 <h2>Audible candidates{% if d.search %} <span class="muted small">for your search</span>{% endif %}</h2>
 {% if d.candidates %}
 <div class="cands">
@@ -108,6 +122,10 @@
 </form>
 
 <div class="row" style="margin-top:16px">
+  {% if 2 <= d.hints.file_count <= 30 %}<form method="post" action="/review/{{ r.id }}/book" class="inline"
+      onsubmit="return confirm('Treat each of the {{ d.hints.file_count }} files as a separate book?')">
+    <input type="hidden" name="action" value="split"><input type="hidden" name="how" value="per_file">
+    <button {{ 'disabled' if busy }}>Several books here: one book per file</button></form>{% endif %}
   <form method="post" action="/review/{{ r.id }}/book" class="inline"><input type="hidden" name="action" value="dismiss">
     <button class="danger">Dismiss (leave files where they are)</button></form>
 </div>

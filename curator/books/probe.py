@@ -76,6 +76,49 @@ def find_books(root: str) -> list[dict]:
     return out
 
 
+# "Disc 2", "Part 03", "CD1", "(1 of 6)", "Chapter 7"...: parts of one book, not separate books.
+_PART = re.compile(r"[\s._,:;(\[-]*(?:\b(?:disc|disk|cd|part|pt|volume|vol|teil|chapter|chap|track)\.?\s*\d+"
+                   r"|\b\d+\s*of\s*\d+\b)[)\]]?.*$", re.I)
+
+
+def _norm_album(s: str) -> str:
+    s = _PART.sub("", s or "")
+    return re.sub(r"[^\w]+", " ", s).strip().casefold()
+
+
+def _norm_name(path: str) -> str:
+    s = os.path.splitext(os.path.basename(path))[0]
+    s = re.sub(r"^\s*\d+\s*[-._)]*\s*", "", s)   # leading track number: "07. Hunters of Dune"
+    s = _PART.sub("", s)
+    s = re.sub(r"[\s._-]+\d+$", "", s)            # trailing number: "Book_01"
+    return re.sub(r"[^\w]+", " ", s).strip().casefold()
+
+
+def split_groups(files: list[str]) -> list[dict]:
+    """If a folder's files look like several books, the groups:
+    [{"label": ..., "files": [...]}], else []. Uses album tags when every
+    file has one (parts like "Disc 2" don't count as different), otherwise
+    file names, but only for whole-book files (.m4b/.m4a): chapter files are
+    often named after their chapter, which would look like many books."""
+    if len(files) < 2:
+        return []
+    albums = [_tag(f, "album") for f in files]
+    if all(albums):
+        keys = [_norm_album(a) for a in albums]
+        labels = albums
+    else:
+        keys = [_norm_name(f) for f in files]
+        labels = [os.path.splitext(os.path.basename(f))[0] for f in files]
+        if len(set(keys)) == len(files) and not all(f.lower().endswith((".m4b", ".m4a")) for f in files):
+            return []
+    if len(set(keys)) < 2 or not all(keys):
+        return []
+    groups: dict[str, dict] = {}
+    for f, k, label in zip(files, keys, labels):
+        groups.setdefault(k, {"label": _PART.sub("", label).strip(" -_.,") or label, "files": []})["files"].append(f)
+    return list(groups.values())
+
+
 def _tag(path: str, key: str) -> str:
     try:
         f = mutagen.File(path, easy=True)

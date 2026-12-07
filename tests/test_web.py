@@ -175,3 +175,24 @@ def test_books_recheck_requeues_only_wrong_lengths(monkeypatch, tmp_path):
     assert jobs.HANDLERS["books_recheck"][1](ctx, {})["requeued"] == 1
     j = db.q("SELECT params FROM jobs WHERE kind='book_one'")[before:]
     assert len(j) == 1 and db.jload(j[0]["params"])["review_id"] == ids["wrong"]
+
+
+def test_book_review_offers_and_performs_split(monkeypatch, tmp_path):
+    from curator.books import probe
+    files = [str(tmp_path / "07. Hunters of Dune.m4b"), str(tmp_path / "08. Sandworms of Dune.m4b")]
+    for f in files:
+        open(f, "wb").close()
+    rid = db.run("INSERT INTO reviews(kind,drop_path,title,reason,data,created,updated) VALUES('book','/legacy','F - H','r',?,1,1)",
+                 db.jdump({"unit": {"path": str(tmp_path), "files": files}, "mode": "legacy",
+                           "hints": {"folders": [], "file_names": [], "file_count": 2, "tags": {}, "minutes": 2400},
+                           "guess": {"title": "Hunters of Dune", "author": "Frank Herbert"}, "candidates": []}))
+    monkeypatch.setattr(probe, "_tag", lambda p, k: "")
+    c = client()
+    page = c.get(f"/review/{rid}").data
+    assert b"This looks like 2 books" in page and b"Sandworms of Dune" in page
+    before = db.one("SELECT COUNT(*) n FROM jobs WHERE kind='book_one'")["n"]
+    c.post(f"/review/{rid}/book", data={"action": "split", "how": "detected"})
+    units = [db.jload(j["params"])["unit"] for j in db.q("SELECT params FROM jobs WHERE kind='book_one'")[before:]]
+    assert [u["files"] for u in units] == [[files[0]], [files[1]]]
+    assert db.one("SELECT status FROM reviews WHERE id=?", rid)["status"] == "resolved"
+    assert db.one("SELECT status FROM drops WHERE path=?", str(tmp_path))["status"] == "done"

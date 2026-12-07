@@ -17,6 +17,7 @@ from .plex import Plex
 
 app = Flask(__name__)
 app.jinja_env.filters["fromjson"] = json.loads
+app.jinja_env.filters["basename"] = os.path.basename
 
 
 def _secret_key() -> str:
@@ -248,6 +249,11 @@ def review(rid):
     seeds = {}
     if r["kind"] == "book":
         from .books.pipeline import seed_from_candidate
+        if "split" not in data and r["status"] == "pending":
+            # Several books in one folder? Worked out once, on first view.
+            from .books.probe import split_groups
+            data["split"] = split_groups([f for f in data["unit"]["files"] if os.path.exists(f)])
+            db.run("UPDATE reviews SET data=? WHERE id=?", db.jdump(data), rid)
         seeds = {c["asin"]: seed_from_candidate(c, data.get("guess", {}).get("title", ""))
                  for c in data.get("candidates", [])}
     return render_template(tpl, r=r, d=data, busy=bool(waiting), waiting=waiting, next_id=nxt["id"] if nxt else None,
@@ -305,6 +311,8 @@ def review_book(rid):
         return redirect(url_for("review", rid=rid))
     if action == "dismiss":
         return _dismiss(rid)
+    if action == "split":
+        return _split_book(r, data, request.form.get("how", "detected"))
     if action == "manual":
         from .books.pipeline import manual_meta
         keys = ("title", "author", "narrator", "series", "series_index", "year", "publisher", "summary",
@@ -327,6 +335,27 @@ def review_book(rid):
     jobs.submit("book_one", f"Build reviewed book: {r['title']}",
                 {"unit": data["unit"], "mode": data["mode"], "drop": r["drop_path"], "asin": asin, "review_id": rid},
                 priority=jobs.PRIORITY_USER)
+    return _next(r)
+
+
+def _split_book(r, data, how: str):
+    """Several books in one folder: one job per book, each identified on
+    its own (it may come back as its own review). This review is closed."""
+    files = data["unit"]["files"]
+    groups = [g["files"] for g in data.get("split") or []] if how == "detected" else [[f] for f in files]
+    if len(groups) < 2:
+        abort(400)
+    for g in groups:
+        jobs.submit("book_one", f"Split book: {os.path.basename(g[0])}" + (f" (+{len(g) - 1} files)" if len(g) > 1 else ""),
+                    {"unit": {"path": g[0], "files": g}, "mode": data["mode"], "drop": r["drop_path"]},
+                    priority=jobs.PRIORITY_USER)
+    now = time.time()
+    db.run("UPDATE reviews SET status='resolved', updated=? WHERE id=?", now, r["id"])
+    if data["mode"] == "legacy":  # the migration must not queue the whole folder again
+        db.run("INSERT INTO drops(path,kind,sig,status,note,updated) VALUES(?,?,?,?,?,?) "
+               "ON CONFLICT(path) DO UPDATE SET status=excluded.status, note=excluded.note, updated=excluded.updated",
+               data["unit"]["path"], "legacy", "", "done", f"split into {len(groups)} books", now)
+    db.event("books", f"Split {r['title']} into {len(groups)} books")
     return _next(r)
 
 
