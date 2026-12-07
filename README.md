@@ -4,6 +4,8 @@ A self-hosted web app that tidies music and audiobooks before they reach Plex.
 
 Drop new files into an inbox folder. Curator identifies them, fixes their tags and file names, throws out duplicates (keeping the best copy) and moves them into your Plex library. Anything it isn't sure about waits in a review queue in the web UI.
 
+![Dashboard: running imports, review counts, storage and recent events](docs/screenshots/dashboard.png)
+
 ## Music
 
 - **Identifies** each album on MusicBrainz using its tags and, when the files have none, AcoustID audio fingerprints. Matching, tagging and moving are done by [beets](https://beets.io).
@@ -16,6 +18,8 @@ Drop new files into an inbox folder. Curator identifies them, fixes their tags a
 - **Cleans up the existing library on demand.** The first start reads the library's tags, writing and moving nothing. **Duplicates → Scan library** then lists every duplicate group and every album split across folders (e.g. `Voulez-Vous` vs `Voulez‐vous`). You quarantine and merge them from the UI.
 - **Fills in Plex artist photos and bios** where Plex has none, from MusicBrainz, Wikidata and Wikipedia, plus fanart.tv if you add a key. This runs nightly.
 
+![Duplicates: each group lists every copy, with the one to keep ticked](docs/screenshots/duplicates.png)
+
 ## Audiobooks
 
 - **Identifies each book on Audible** by title, author and running time. The running time tells apart abridged and unabridged editions, full-cast remakes and so on.
@@ -26,8 +30,15 @@ Drop new files into an inbox folder. Curator identifies them, fixes their tags a
   - Cover art and series info are embedded.
 - **The artist is always the author.** The narrator is stored as composer and in a `NARRATOR` tag.
 - **Sets author photos and bios in Plex** from Audible (Audnexus) or Open Library, and adds each book's summary.
+- **Adds genres** from Audible (broad ones like *Science Fiction & Fantasy*) after `Audiobook`, in the file and in Plex. **Audiobooks → Scan & update genres** does the whole library.
 - **Duplicates:** the same book (Audible ASIN) is kept once, best copy first.
 - **Migrates an old audiobook folder** (`BOOKS_LEGACY`) without touching it, so the old Plex library keeps working until you remove it.
+
+When a match isn't certain, the review page shows the Audible candidates side by side, with your copy's running time against each:
+
+![Audiobook review: three Audible candidates with scores and running times](docs/screenshots/review-audiobook.png)
+
+![Audiobooks: every built book with its series, genres, narrator, length and Plex status](docs/screenshots/audiobooks.png)
 
 ## Quarantine
 
@@ -88,6 +99,8 @@ DATA_DIR=./data MUSIC_LIBRARY=... python -m curator serve
 ```
 
 You need `ffmpeg` to build audiobooks and `fpcalc` (Chromaprint) for fingerprints. The Docker image includes both.
+
+The screenshots above use made-up books and artists. `python docs/screenshots/make_screenshots.py` regenerates them (needs Chrome or Edge).
 
 ## License
 
