@@ -425,13 +425,13 @@ def books_migrate():
 
 @app.post("/books/recheck")
 def books_recheck():
-    jobs.submit("books_recheck", "Re-check lengths of pending book reviews")
+    jobs.submit("books_recheck", "Re-check lengths of pending book reviews", priority=jobs.PRIORITY_USER)
     return redirect(url_for("jobs_page"))
 
 
 @app.post("/books/genres")
 def books_genres():
-    jobs.submit("books_genres", "Genres for every audiobook in the library")
+    jobs.submit("books_genres", "Genres for every audiobook in the library", priority=jobs.PRIORITY_USER)
     return redirect(url_for("jobs_page"))
 
 
