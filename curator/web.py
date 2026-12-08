@@ -516,7 +516,16 @@ def run_task(name):
 def settings():
     msg = ""
     if request.method == "POST":
-        if request.form.get("action") == "create_books_library":
+        if request.form.get("action") == "book_workers":
+            try:
+                n = jobs.set_book_workers(int(request.form.get("book_workers", "")))
+                db.put("book_workers", n)
+                db.event("jobs", f"Audiobook workers set to {n}")
+                msg = f"Audiobook workers: {n}. " + ("Extra workers start now." if n >= len(jobs._book_threads)
+                                                     else "Extra workers stop after the book they're on.")
+            except ValueError:
+                msg = "Not changed: give a whole number."
+        elif request.form.get("action") == "create_books_library":
             try:
                 Plex().create_music_library(request.form.get("name") or "Audiobooks", cfg.books_library)
                 msg = "Created the Plex library."
@@ -536,7 +545,11 @@ def settings():
         plex_libs = [s for s in Plex().sections() if s.get("type") == "artist"] if Plex().enabled else []
     except Exception as e:
         plex_err = str(e)
-    return render_template("settings.html", cfg=cfg, msg=msg, plex_libs=plex_libs, plex_err=plex_err,
+    workers = {"target": jobs.book_workers(), "alive": len(jobs._book_threads), "max": jobs.MAX_BOOK_WORKERS,
+               "busy": db.one("SELECT COUNT(*) n FROM jobs WHERE lane='books' AND status='running'")["n"],
+               "queued": db.one("SELECT COUNT(*) n FROM jobs WHERE lane='books' AND status='queued'")["n"],
+               "cpus": os.cpu_count() or 1}
+    return render_template("settings.html", cfg=cfg, msg=msg, plex_libs=plex_libs, plex_err=plex_err, workers=workers,
                            books_lib=Plex().section_for(cfg.books_library) if plex_libs else None)
 
 

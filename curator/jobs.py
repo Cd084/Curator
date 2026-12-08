@@ -1,7 +1,8 @@
 """A small persistent job queue with one worker per lane.
 
 Music jobs share beets' global state, so they run one at a time in the
-"music" lane. Audiobook jobs run in the "books" lane (BOOK_WORKERS threads)."""
+"music" lane. Audiobook jobs run in the "books" lane: a pool of worker
+threads whose size can be changed while running (set_book_workers)."""
 
 from __future__ import annotations
 
@@ -92,8 +93,48 @@ def _claim(lane: str) -> Any:
         return r
 
 
-def _worker(lane: str) -> None:
+MAX_BOOK_WORKERS = 16
+_book_target = 0
+_book_threads: dict[int, threading.Thread] = {}
+_pool_lock = threading.Lock()
+
+
+def book_workers() -> int:
+    return _book_target
+
+
+def set_book_workers(n: int) -> int:
+    """Resize the audiobook pool now. New slots start at once; surplus
+    ones finish the book they're on, then stop."""
+    global _book_target
+    n = max(1, min(MAX_BOOK_WORKERS, int(n)))
+    with _pool_lock:
+        _book_target = n
+        for slot in range(n):
+            if slot not in _book_threads:
+                t = threading.Thread(target=_worker, args=("books", slot), name=f"worker-books-{slot}", daemon=True)
+                _book_threads[slot] = t
+                t.start()
+    _wake["books"].set()
+    return n
+
+
+def _retire(lane: str, slot: int | None) -> bool:
+    """True when this books slot is beyond the pool size and should stop."""
+    if lane != "books" or slot is None or slot < _book_target:
+        return False
+    with _pool_lock:
+        if slot < _book_target:  # raised again meanwhile
+            return False
+        _book_threads.pop(slot, None)
+        return True
+
+
+def _worker(lane: str, slot: int | None = None) -> None:
     while True:
+        if _retire(lane, slot):
+            log.info("books worker %s stopped (pool is now %s)", slot, _book_target)
+            return
         job = None
         try:
             job = _claim(lane)
@@ -138,9 +179,9 @@ def start_workers() -> None:
     # Anything left 'running' was interrupted by a restart.
     db.run("UPDATE jobs SET status='failed', message='interrupted by restart', finished=? WHERE status='running'",
            time.time())
-    lanes = ["music", "quick"] + ["books"] * max(1, cfg.book_workers)
-    for i, lane in enumerate(lanes):
+    for i, lane in enumerate(["music", "quick"]):
         threading.Thread(target=_worker, args=(lane,), name=f"worker-{lane}-{i}", daemon=True).start()
+    set_book_workers(db.get("book_workers") or cfg.book_workers)  # saved choice wins over BOOK_WORKERS
 
 
 def prune_history(keep_days: int = 14) -> None:

@@ -196,3 +196,21 @@ def test_book_review_offers_and_performs_split(monkeypatch, tmp_path):
     assert [u["files"] for u in units] == [[files[0]], [files[1]]]
     assert db.one("SELECT status FROM reviews WHERE id=?", rid)["status"] == "resolved"
     assert db.one("SELECT status FROM drops WHERE path=?", str(tmp_path))["status"] == "done"
+
+
+def test_book_worker_pool_resizes_live(monkeypatch):
+    import time as _t
+    from curator import jobs
+    monkeypatch.setattr(jobs, "_claim", lambda lane: None)  # don't run real jobs from the test db
+    c = client()
+    r = c.post("/settings", data={"action": "book_workers", "book_workers": "4"})
+    assert b"Audiobook workers: 4" in r.data
+    assert jobs.book_workers() == 4 and len(jobs._book_threads) == 4 and db.get("book_workers") == 4
+    c.post("/settings", data={"action": "book_workers", "book_workers": "1"})
+    deadline = _t.time() + 8
+    while len(jobs._book_threads) > 1 and _t.time() < deadline:
+        _t.sleep(0.2)
+    assert len(jobs._book_threads) == 1 and all(t.is_alive() for t in jobs._book_threads.values())
+    assert jobs.set_book_workers(99) == jobs.MAX_BOOK_WORKERS
+    jobs.set_book_workers(1)
+    assert b'id="workers"' in c.get("/settings").data

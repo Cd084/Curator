@@ -22,6 +22,21 @@
   <p style="margin-bottom:0"><button class="primary">Save</button></p>
 </form>
 
+<h2 id="workers">Audiobook workers</h2>
+<form method="post" class="card">
+  <input type="hidden" name="action" value="book_workers">
+  <div class="row">
+    <label>Build this many audiobooks at once
+      <input type="number" name="book_workers" value="{{ workers.target }}" min="1" max="{{ workers.max }}" style="width:80px"></label>
+    <button class="primary">Apply</button>
+  </div>
+  <p class="small" style="margin-bottom:4px">Now: {{ workers.busy }} building, {{ workers.queued }} waiting
+    {%- if workers.alive > workers.target %} · {{ workers.alive - workers.target }} worker(s) stopping after their current book{% endif %}.</p>
+  <p class="muted small" style="margin:0">Takes effect immediately and is remembered across restarts. Each worker uses about one CPU core
+    while encoding ({{ workers.cpus }} available) and reads its book over the network, so past 6–8 the disks or network usually become the limit.
+    Music imports always run one at a time.</p>
+</form>
+
 <h2>Plex</h2>
 <div class="card">
   {% if plex_err %}<p class="bad">Can't reach Plex: {{ plex_err }}</p>{% endif %}
