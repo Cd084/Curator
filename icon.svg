@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108">
+  <!-- Curator: a tidied-up music note with a sparkle -->
+  <rect width="108" height="108" rx="24" fill="#15171A"/>
+  <path fill="#E07A4B" d="M44,30 L76,24 L76,68 A9,8 0 1 1 70,60.5 L70,37 L50,40.8 L50,74 A9,8 0 1 1 44,66.5 Z"/>
+  <path fill="#F6F5F2" d="M30,26 L32.6,33.4 L40,36 L32.6,38.6 L30,46 L27.4,38.6 L20,36 L27.4,33.4 Z"/>
+  <path fill="#F6F5F2" d="M84,74 L85.6,78.4 L90,80 L85.6,81.6 L84,86 L82.4,81.6 L78,80 L82.4,78.4 Z"/>
+</svg>
