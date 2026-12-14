@@ -124,6 +124,13 @@ def split_groups(files: list[str]) -> list[dict]:
     if all(albums):
         keys = [_norm_album(a) for a in albums]
         labels = albums
+        if len(set(keys)) < 2 and _whole_books(files):
+            # One album tag for a whole series ("The New Dune Chronicles"):
+            # long .m4b files with different titles are still different books.
+            titles = [_tag(f, "title") for f in files]
+            if all(titles):
+                keys = [_norm_album(t) for t in titles]
+                labels = titles
     else:
         keys = [_norm_name(f) for f in files]
         labels = [os.path.splitext(os.path.basename(f))[0] for f in files]
@@ -135,6 +142,23 @@ def split_groups(files: list[str]) -> list[dict]:
     for f, k, label in zip(files, keys, labels):
         groups.setdefault(k, {"label": _PART.sub("", label).strip(" -_.,") or label, "files": []})["files"].append(f)
     return list(groups.values())
+
+
+WHOLE_BOOK_MIN = 60 * 60  # a single file this long is a book, not a chapter or part
+
+
+def _whole_books(files: list[str]) -> bool:
+    """Every file is an .m4b/.m4a of at least an hour."""
+    if not all(f.lower().endswith((".m4b", ".m4a")) for f in files):
+        return False
+    for f in files:
+        try:
+            m = mutagen.File(f)
+            if not m or float(m.info.length or 0) < WHOLE_BOOK_MIN:
+                return False
+        except Exception:
+            return False
+    return True
 
 
 def _tag(path: str, key: str) -> str:

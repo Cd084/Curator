@@ -246,3 +246,30 @@ def test_drop_folder_of_m4b_parts_is_one_book():
         _tiny_m4b(p)
         build.tag(p, {"title": album, "author": "A"})
     assert [len(u["files"]) for u in probe.find_books(e, drop=True)] == [1, 1]
+
+
+def test_split_long_m4bs_sharing_a_series_album_by_title(monkeypatch):
+    from mutagen.mp4 import MP4
+    from curator.books import probe
+    d = tempfile.mkdtemp()
+    paths = []
+    for n, title in enumerate(("Dune: House Atreides", "Dune: House Harkonnen", "Dune: House Corrino"), 1):
+        p = os.path.join(d, f"0{n}. {title.split(': ')[1]}.m4b")
+        _tiny_m4b(p)
+        m = MP4(p)
+        if m.tags is None:
+            m.add_tags()
+        m.tags["©nam"] = [title]
+        m.tags["©alb"] = ["The New Dune Chronicles"]
+        m.save()
+        paths.append(p)
+    assert probe.split_groups(paths) == []  # short files: could be chapters, keep together
+    monkeypatch.setattr(probe, "WHOLE_BOOK_MIN", 0)
+    assert [g["label"] for g in probe.split_groups(paths)] == [
+        "Dune: House Atreides", "Dune: House Harkonnen", "Dune: House Corrino"]
+    # parts of one m4b set share their title too: still one book
+    for p in paths:
+        m = MP4(p)
+        m.tags["©nam"] = ["Sherlock Holmes: The Definitive Collection (Unabridged)"]
+        m.save()
+    assert probe.split_groups(paths) == []

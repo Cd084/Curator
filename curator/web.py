@@ -237,6 +237,9 @@ def review_tags(rid):
     return render_template("_tags.html", rows=rows)
 
 
+SPLIT_V = 2  # bump when split_groups' rules change, so pending reviews are looked at again
+
+
 @app.route("/review/<int:rid>")
 def review(rid):
     r = db.one("SELECT * FROM reviews WHERE id=?", rid)
@@ -249,10 +252,11 @@ def review(rid):
     seeds = {}
     if r["kind"] == "book":
         from .books.pipeline import seed_from_candidate
-        if "split" not in data and r["status"] == "pending":
-            # Several books in one folder? Worked out once, on first view.
+        if data.get("split_v") != SPLIT_V and r["status"] == "pending":
+            # Several books in one folder? Worked out once per version of the rules, on first view.
             from .books.probe import split_groups
             data["split"] = split_groups([f for f in data["unit"]["files"] if os.path.exists(f)])
+            data["split_v"] = SPLIT_V
             db.run("UPDATE reviews SET data=? WHERE id=?", db.jdump(data), rid)
         seeds = {c["asin"]: seed_from_candidate(c, data.get("guess", {}).get("title", ""))
                  for c in data.get("candidates", [])}
