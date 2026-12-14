@@ -165,7 +165,7 @@ def h_book_drop(ctx, p):
     if not os.path.exists(p["drop"]):
         _drop_failed(p["drop"], Exception("gone"))
         return {"books": []}
-    units = probe.find_books(p["drop"]) if os.path.isdir(p["drop"]) else [{"path": p["drop"], "files": [p["drop"]]}]
+    units = probe.find_books(p["drop"], drop=True) if os.path.isdir(p["drop"]) else [{"path": p["drop"], "files": [p["drop"]]}]
     out = []
     for n, u in enumerate(units):
         ctx.progress(n / max(1, len(units)), f"Book {n + 1} of {len(units)}", force=True)

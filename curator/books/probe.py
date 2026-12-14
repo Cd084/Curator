@@ -36,18 +36,36 @@ def _subdirs(d: str) -> list[str]:
         return []
 
 
-def find_books(root: str) -> list[dict]:
+def find_books(root: str, drop: bool = False) -> list[dict]:
     """Book units under root: {"path": folder-or-file, "files": [...]}.
 
     A folder with audio files is a book (CD1/CD2-style subfolders are folded
-    into it). Loose audio files directly in root are one book each when they
-    are .m4b/.m4a, otherwise they are grouped by their album tag."""
+    into it). Loose audio files directly in a library root are one book each
+    when they are .m4b/.m4a, otherwise they are grouped by their album tag.
+
+    With drop=True root is one inbox drop: its own files are one book (125
+    part-files of one m4b set included) unless split_groups sees several
+    books in them, e.g. "07. Hunters of Dune.m4b" + "08. Sandworms of Dune.m4b"."""
     out: list[dict] = []
 
     def visit(d: str, top: bool):
         files = _audio_files(d)
         subs = _subdirs(d)
         disc_subs = [s for s in subs if DISC_DIR.match(os.path.basename(s)) and _audio_files(s)]
+        if top and drop:
+            groups = split_groups(files)
+            if groups:
+                out.extend({"path": g["files"][0], "files": g["files"]} for g in groups)
+                disc_subs = []
+            elif files or disc_subs:
+                all_files = list(files)
+                for s in disc_subs:
+                    all_files += _audio_files(s)
+                out.append({"path": d, "files": all_files})
+            for s in subs:
+                if s not in disc_subs:
+                    visit(s, False)
+            return
         if top:
             loose: dict[str, list[str]] = {}
             for f in files:

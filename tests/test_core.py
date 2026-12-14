@@ -226,3 +226,23 @@ def test_split_groups_by_album_tag_and_whole_book_names():
     assert probe.split_groups(["/x/Book - Part 01.mp3", "/x/Book - Part 02.mp3"]) == []
     two = probe.split_groups(["/x/Alpha - 1 of 2.mp3", "/x/Alpha - 2 of 2.mp3", "/x/Beta - 1 of 2.mp3", "/x/Beta - 2 of 2.mp3"])
     assert [len(g["files"]) for g in two] == [2, 2]
+
+
+def test_drop_folder_of_m4b_parts_is_one_book():
+    from curator.books import probe
+    d = tempfile.mkdtemp()
+    for n in (1, 2, 3):
+        p = os.path.join(d, f"Sherlock Holmes The Definitive Collection (Unabridged) - {n}.m4b")
+        _tiny_m4b(p)
+        build.tag(p, {"title": "Sherlock Holmes: The Definitive Collection (Unabridged)", "author": "A"})
+    units = probe.find_books(d, drop=True)
+    assert len(units) == 1 and units[0]["path"] == d and len(units[0]["files"]) == 3
+    # a library root still treats loose .m4b files as separate books
+    assert len(probe.find_books(d)) == 3
+    # a drop holding two different books is split
+    e = tempfile.mkdtemp()
+    for name, album in (("07. Hunters of Dune.m4b", "Hunters of Dune"), ("08. Sandworms of Dune.m4b", "Sandworms of Dune")):
+        p = os.path.join(e, name)
+        _tiny_m4b(p)
+        build.tag(p, {"title": album, "author": "A"})
+    assert [len(u["files"]) for u in probe.find_books(e, drop=True)] == [1, 1]
