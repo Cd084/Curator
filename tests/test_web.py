@@ -214,3 +214,42 @@ def test_book_worker_pool_resizes_live(monkeypatch):
     assert jobs.set_book_workers(99) == jobs.MAX_BOOK_WORKERS
     jobs.set_book_workers(1)
     assert b'id="workers"' in c.get("/settings").data
+
+
+def test_book_drop_folder_leaves_inbox_when_done_or_dismissed(monkeypatch, tmp_path):
+    from curator.books import pipeline
+    monkeypatch.setattr(cfg, "books_inbox", str(tmp_path / "inbox"))
+    monkeypatch.setattr(cfg, "books_quarantine", str(tmp_path / "q"))
+    drop = tmp_path / "inbox" / "Series"
+    for book in ("A", "B", "C"):
+        (drop / book).mkdir(parents=True)
+        (drop / book / "01.mp3").write_bytes(b"x")
+    (drop / "cover.jpg").write_bytes(b"x")
+    d = str(drop)
+    db.run("INSERT INTO drops(path,kind,sig,status,updated) VALUES(?,?,?,?,?)", d, "book", "s", "queued", 1)
+    # A: built (its folder already moved); B: waiting for review; C: a split job still queued
+    import shutil
+    shutil.rmtree(drop / "A")
+    rid = db.run("INSERT INTO reviews(kind,drop_path,title,reason,data,created,updated) VALUES('book',?,'X - B','r',?,1,1)",
+                 d, db.jdump({"unit": {"path": str(drop / "B"), "files": [str(drop / "B" / "01.mp3")]}, "mode": "inbox"}))
+    jid = db.run("INSERT INTO jobs(kind,lane,title,params,status,created) VALUES('book_one','books','C',?,'queued',1)",
+                 db.jdump({"unit": {"path": str(drop / "C"), "files": [str(drop / "C" / "01.mp3")]},
+                           "mode": "inbox", "drop": d}))
+    pipeline.finish_drop(d)
+    assert db.one("SELECT status FROM drops WHERE path=?", d)["status"] == "queued"  # C's job will finish it
+    db.run("UPDATE jobs SET status='done' WHERE id=?", jid)
+    pipeline.finish_drop(d)
+    assert db.one("SELECT status FROM drops WHERE path=?", d)["status"] == "review" and drop.exists()
+    # dismissing B moves it to quarantine; C failed earlier, so the folder stays for Retry
+    pipeline.mark_failed(d, str(drop / "C"))
+    client().post(f"/review/{rid}/book", data={"action": "dismiss"})
+    assert not (drop / "B").exists()
+    assert db.one("SELECT status, note FROM drops WHERE path=?", d)["status"] == "stuck"
+    # Retry / a clean re-run: nothing failed now, so everything left goes to quarantine
+    pipeline.clear_failed(d)
+    shutil.rmtree(drop / "C")
+    pipeline.finish_drop(d)
+    assert db.one("SELECT status FROM drops WHERE path=?", d)["status"] == "done"
+    assert not drop.exists() and os.listdir(tmp_path / "inbox") == []
+    held = [r["original_path"] for r in db.q("SELECT original_path FROM quarantine WHERE original_path LIKE ?", d + "%")]
+    assert str(drop / "B") in held and d in held

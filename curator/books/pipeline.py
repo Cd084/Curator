@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import threading
 import time
 
 from .. import db, fsutil, quarantine
@@ -223,27 +224,75 @@ def _done_source(unit: dict, mode: str, reason: str, winner: str) -> None:
                 quarantine.hold("books", f, reason, winner=winner)
 
 
-def finish_drop(drop: str) -> None:
-    pending = db.one("SELECT COUNT(*) n FROM reviews WHERE kind='book' AND status='pending' AND drop_path=?", drop)["n"]
-    left = 0
-    if os.path.isdir(drop):
-        for _, _, files in os.walk(drop):
-            left += sum(1 for f in files if os.path.splitext(f)[1].lower() in probe.AUDIO)
-    elif os.path.exists(drop):
-        left = 1
-    if pending:
-        status, note = "review", f"{pending} book(s) waiting for review"
-    elif left:
-        status, note = "stuck", f"{left} file(s) left over"
-    else:
-        status, note = "done", ""
-        if os.path.exists(drop):
-            if _only_empty_dirs(drop):
-                shutil.rmtree(drop, ignore_errors=True)
-            else:
-                quarantine.hold("books", drop, "import leftovers (non-audio files)")
-    db.run("UPDATE drops SET status=?, note=?, sig=?, updated=? WHERE path=?", status, note,
-           fsutil.current_sig(drop), time.time(), drop)
+_finish_lock = threading.Lock()
+
+
+def _failed_key(drop: str) -> str:
+    return f"book_drop_failed:{drop}"
+
+
+def clear_failed(drop: str) -> None:
+    db.put(_failed_key(drop), [])
+
+
+def mark_failed(drop: str, unit_path: str) -> None:
+    """A book of this drop failed: its files stay in the inbox for Retry."""
+    with _finish_lock:
+        failed = db.get(_failed_key(drop)) or []
+        if unit_path not in failed:
+            db.put(_failed_key(drop), failed + [unit_path])
+
+
+def _busy(drop: str, job_id: int | None) -> bool:
+    """Another job is still working on this drop (it finishes the drop when
+    it ends). A reviewed or split book counts only while its files are
+    still in the inbox: once moved, its job has nothing left to do here."""
+    for j in db.q("SELECT id, kind, params FROM jobs WHERE status IN ('queued','running') "
+                  "AND kind IN ('book_drop','book_one')"):
+        if j["id"] == job_id:
+            continue
+        p = db.jload(j["params"], {})
+        if p.get("drop") != drop or p.get("mode", "inbox") != "inbox":
+            continue
+        if j["kind"] == "book_drop" or any(os.path.exists(f) for f in p.get("unit", {}).get("files", [])):
+            return True
+    return False
+
+
+def finish_drop(drop: str, job_id: int | None = None) -> None:
+    """Close an inbox drop once nothing in it is waiting: every book was
+    built, skipped as a duplicate or dismissed. What is left then (covers,
+    cue sheets, unplayable audio) goes to quarantine with the folder, so
+    the inbox empties. Books waiting for review or that failed keep it."""
+    with _finish_lock:
+        if _busy(drop, job_id):
+            return
+        pending = db.one("SELECT COUNT(*) n FROM reviews WHERE kind='book' AND status='pending' AND drop_path=?",
+                         drop)["n"]
+        failed = [u for u in db.get(_failed_key(drop)) or [] if os.path.exists(u)]
+        if pending:
+            status, note = "review", f"{pending} book(s) waiting for review"
+        elif failed:
+            status, note = "stuck", f"{len(failed)} book(s) failed; files kept for Retry"
+        else:
+            status, note = "done", ""
+            clear_failed(drop)
+            if os.path.exists(drop):
+                if _only_empty_dirs(drop):
+                    shutil.rmtree(drop, ignore_errors=True)
+                else:
+                    quarantine.hold("books", drop, "import leftovers")
+        db.run("UPDATE drops SET status=?, note=?, sig=?, updated=? WHERE path=?", status, note,
+               fsutil.current_sig(drop), time.time(), drop)
+
+
+def dismiss(review: dict) -> None:
+    """The user dismissed a book: its files go to quarantine (restorable),
+    or for a legacy book it is marked done so the migration skips it."""
+    data = db.jload(review["data"])
+    _done_source(data["unit"], data["mode"], "review dismissed", "")
+    if data["mode"] != "legacy":
+        finish_drop(review["drop_path"])
 
 
 def plex_pending(plex, ctx=None) -> dict:

@@ -362,8 +362,13 @@ def _split_book(r, data, how: str):
 def _dismiss(rid):
     r = db.one("SELECT * FROM reviews WHERE id=?", rid)
     db.run("UPDATE reviews SET status='dismissed', updated=? WHERE id=?", time.time(), rid)
-    db.run("UPDATE drops SET status='stuck', note='review dismissed; files left in the inbox' WHERE path=?",
-           r["drop_path"])
+    if r["kind"] == "book":
+        from .books import pipeline
+        pipeline.dismiss(r)  # files to quarantine; the drop folder goes once nothing in it is waiting
+        db.event("books", f"Dismissed {r['title']} (files in quarantine)")
+    else:
+        db.run("UPDATE drops SET status='stuck', note='review dismissed; files left in the inbox' WHERE path=?",
+               r["drop_path"])
     return _next(r)
 
 

@@ -166,6 +166,7 @@ def h_book_drop(ctx, p):
         _drop_failed(p["drop"], Exception("gone"))
         return {"books": []}
     units = probe.find_books(p["drop"], drop=True) if os.path.isdir(p["drop"]) else [{"path": p["drop"], "files": [p["drop"]]}]
+    pipeline.clear_failed(p["drop"])  # a fresh look at the whole drop (also what Retry does)
     out = []
     for n, u in enumerate(units):
         ctx.progress(n / max(1, len(units)), f"Book {n + 1} of {len(units)}", force=True)
@@ -176,17 +177,23 @@ def h_book_drop(ctx, p):
         except Exception as e:
             db.event("books", f"{os.path.basename(u['path'])}: {e}", "error")
             out.append({"error": str(e), "path": u["path"]})
-    pipeline.finish_drop(p["drop"])
+            pipeline.mark_failed(p["drop"], u["path"])
+    pipeline.finish_drop(p["drop"], ctx.id)
     return {"books": out}
 
 
 @handler("book_one", "books")
 def h_book_one(ctx, p):
     from .books import pipeline
-    res = pipeline.process(p["unit"], p["mode"], p["drop"], ctx, asin=p.get("asin", ""),
-                           review_id=p.get("review_id"), manual=p.get("manual"))
+    try:
+        res = pipeline.process(p["unit"], p["mode"], p["drop"], ctx, asin=p.get("asin", ""),
+                               review_id=p.get("review_id"), manual=p.get("manual"))
+    except BaseException:
+        if p["mode"] == "inbox":
+            pipeline.mark_failed(p["drop"], p["unit"]["path"])
+        raise
     if p["mode"] == "inbox":
-        pipeline.finish_drop(p["drop"])
+        pipeline.finish_drop(p["drop"], ctx.id)
     return res
 
 
